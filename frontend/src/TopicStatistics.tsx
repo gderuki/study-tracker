@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { formatDuration } from './formatDuration'
+import { loadWeeklyProgress, preparationCalendar } from './progressMetrics'
 
 type TopicStatistics = {
   topicId: number
@@ -26,6 +27,9 @@ export default function TopicStatistics({ refreshKey }: { refreshKey: number }) 
   const [state, setState] = useState<StatisticsState>({ status: 'loading' })
   const [includeTestTopics, setIncludeTestTopics] = useState(false)
   const [attempt, setAttempt] = useState(0)
+  const [weekly, setWeekly] = useState<Awaited<ReturnType<typeof loadWeeklyProgress>> | null>(null)
+  const [weeklyError, setWeeklyError] = useState(false)
+  const [calendar, setCalendar] = useState(() => preparationCalendar(new Date()))
 
   useEffect(() => {
     const controller = new AbortController()
@@ -36,7 +40,17 @@ export default function TopicStatistics({ refreshKey }: { refreshKey: number }) 
         const response = await fetch(`/api/statistics/topics?includeTestTopics=${includeTestTopics}`, { signal: controller.signal })
         if (!response.ok) throw new Error('Could not load statistics')
         const topics: TopicStatistics[] = await response.json()
-        if (!controller.signal.aborted && request === requestNumber) setState({ status: 'ready', topics })
+        if (controller.signal.aborted || request !== requestNumber) return
+        setState({ status: 'ready', topics })
+        setCalendar(preparationCalendar(new Date()))
+        setWeekly(null)
+        setWeeklyError(false)
+        try {
+          const progress = await loadWeeklyProgress(new Set(topics.map(topic => topic.topicId)), controller.signal)
+          if (!controller.signal.aborted && request === requestNumber) setWeekly(progress)
+        } catch {
+          if (!controller.signal.aborted && request === requestNumber) setWeeklyError(true)
+        }
       } catch {
         if (!controller.signal.aborted && request === requestNumber) setState({ status: 'error' })
       }
@@ -65,15 +79,19 @@ export default function TopicStatistics({ refreshKey }: { refreshKey: number }) 
     completed: total.completed + topic.completedSessions,
     incomplete: total.incomplete + topic.incompleteSessions,
     millis: total.millis + topic.activeMillis,
-  }), { completed: 0, incomplete: 0, millis: 0 }) : null
+    theory: total.theory + topic.theoryMillis,
+    practice: total.practice + topic.practiceMillis,
+    interview: total.interview + topic.interviewMillis,
+  }), { completed: 0, incomplete: 0, millis: 0, theory: 0, practice: 0, interview: 0 }) : null
+  const covered = state.status === 'ready' ? state.topics.filter(topic => topic.completedSessions > 0).length : 0
 
-  return <section id="statistics" className="history" aria-labelledby="statistics-heading">
+  return <section id="statistics" className="history preparation" aria-labelledby="statistics-heading">
     <div className="session-heading">
-      <h2 id="statistics-heading">Статистика по темам</h2>
+      <div><p className="eyebrow">Каждое занятие — шаг вперёд</p><h2 id="statistics-heading">Твоя подготовка в цифрах</h2></div>
       <button onClick={reload} disabled={state.status === 'loading'}>Обновить статистику</button>
     </div>
-    <p className="summary">Только завершённые занятия, без пауз и ожидания между этапами. Время занятий с неполными данными не включено.</p>
-    <label>
+    <p className="summary">Даже короткое занятие пополняет твой результат. Здесь виден весь пройденный путь.</p>
+    <label className="statistics-filter">
       <input type="checkbox" checked={includeTestTopics} onChange={event => {
         setState({ status: 'loading' })
         setIncludeTestTopics(event.target.checked)
@@ -86,15 +104,40 @@ export default function TopicStatistics({ refreshKey }: { refreshKey: number }) 
       <button onClick={reload}>Повторить загрузку статистики</button>
     </div>}
     {state.status === 'ready' && totals && <>
-      <div className="statistics-totals">
-        <p>Завершено занятий: <strong>{totals.completed}</strong></p>
-        <p>Учтённое активное время: <strong>{recordedTime(totals.millis, totals.completed, totals.incomplete)}</strong></p>
-        <p>Занятий без точного времени: <strong>{totals.incomplete}</strong></p>
+      <div className="progress-hero">
+        <div><p className="progress-kicker">Твой накопленный результат</p>
+          <p className="progress-time">{recordedTime(totals.millis, totals.completed, totals.incomplete)}</p>
+          <p>Активной подготовки · {totals.completed} завершённых занятий</p>
+          <a href="#session-heading" className="progress-link">Продолжить подготовку <span aria-hidden="true">↗</span></a>
+        </div>
+        <div className="exam-countdown"><span>{calendar.examReached ? 'Дата аттестации' : 'Дней до аттестации'}</span>
+          <strong>{calendar.examReached ? '29.01' : calendar.daysLeft}</strong><span>29 января 2027</span></div>
       </div>
+      <div className="progress-grid">
+        <article className="progress-card"><p className="progress-kicker">Охват тем</p>
+          <p className="progress-number">{covered}<span> / {state.topics.length}</span></p>
+          <progress value={covered} max={Math.max(1, state.topics.length)} aria-label="Темы с завершёнными занятиями" />
+          <p className="summary">Темы с завершёнными занятиями. Это охват, а не оценка знаний.</p></article>
+        <article className="progress-card"><p className="progress-kicker">На этой неделе</p>
+          <p className="progress-number">{weekly ? recordedTime(weekly.millis, weekly.sessions, weekly.incomplete) : weeklyError ? 'Нет данных' : 'Загрузка…'}</p>
+          <p className="summary">{weekly ? `${weekly.sessions} завершённых занятий` : weeklyError ? 'Не удалось загрузить итог. Нажми «Обновить статистику».' : 'Считаем твои занятия…'}</p>
+          <p className="statistics-footnote">С понедельника · время Риги</p>
+          {weekly && (weekly.incomplete > 0 || weekly.undated > 0) && <p className="statistics-footnote">Без точного времени: {weekly.incomplete}. Записей без даты, исключённых из недели: {weekly.undated}.</p>}
+        </article>
+        <article className="progress-card"><p className="progress-kicker">Баланс подготовки</p>
+          <div className="stage-distribution" aria-hidden="true">{[
+            ['theory', totals.theory], ['practice', totals.practice], ['interview', totals.interview],
+          ].map(([name, millis]) => <span key={name} className={`distribution-${name}`} style={{ flexGrow: Number(millis) }} />)}</div>
+          <ul className="stage-legend">{[
+            ['Теория', totals.theory, 'theory'], ['Практика', totals.practice, 'practice'], ['Интервью', totals.interview, 'interview'],
+          ].map(([label, millis, name]) => <li key={label}><span><i className={`distribution-${name}`} />{label}</span><strong>{recordedTime(Number(millis), totals.completed, totals.incomplete)}</strong></li>)}</ul>
+        </article>
+      </div>
+      <p className="statistics-footnote">Учтены только завершённые занятия, без пауз и ожидания между этапами. {totals.incomplete > 0 ? `Без точного времени: ${totals.incomplete} — их время не включено в итог.` : 'Время всех завершённых занятий известно.'}</p>
       {totals.completed === 0 && <p>Завершённых занятий пока нет. Статистика появится после первого занятия.</p>}
       {state.topics.length > 0 && <div className="statistics-table" role="region" aria-label="Таблица статистики" tabIndex={0}>
         <table>
-          <caption>Активное время по темам и этапам</caption>
+          <caption>Твои темы <span>Активное время по этапам · сначала самые изучаемые</span></caption>
           <thead><tr>
             <th scope="col">Тема</th><th scope="col">Занятия</th><th scope="col">Без точного времени</th>
             <th scope="col">Всего</th><th scope="col">Теория</th><th scope="col">Практика</th><th scope="col">Интервью</th>
