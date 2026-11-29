@@ -54,6 +54,49 @@ class StudySessionStageTest {
     }
 
     @Test
+    void shouldAllowPauseJustBeforeDeadline() {
+        var stage = newStage();
+        var pausedAt = START.plusSeconds(1800).minusNanos(1);
+
+        stage.pause(pausedAt);
+
+        assertPaused(stage, pausedAt);
+        assertEquals(Duration.ofNanos(1), stage.remainingTime(pausedAt));
+    }
+
+    @Test
+    void shouldRejectPauseAtAndAfterDeadlineWithoutChangingState() {
+        var stage = newStage();
+
+        assertThrows(InvalidStageStateException.class, () -> stage.pause(START.plusSeconds(1800)));
+        assertOngoing(stage);
+        assertThrows(InvalidStageStateException.class, () -> stage.pause(START.plusSeconds(7200)));
+        assertOngoing(stage);
+    }
+
+    @Test
+    void shouldAccountForAccumulatedPauseWhenCheckingDeadline() {
+        var stage = newStage();
+        stage.pause(START.plusSeconds(600));
+        stage.resume(START.plusSeconds(1500));
+        var deadline = START.plusSeconds(2700);
+
+        assertThrows(InvalidStageStateException.class, () -> stage.pause(deadline));
+        assertThrows(InvalidStageStateException.class, () -> stage.pause(deadline.plusSeconds(1)));
+        assertEquals(StudySessionStageStatus.ONGOING, stage.getStatus());
+        assertNull(stage.getPausedAt());
+        assertEquals(Duration.ofMinutes(15), stage.getAccumulatedPause());
+        assertEquals(START, stage.getStartedAt());
+
+        stage.pause(deadline.minusNanos(1));
+
+        assertEquals(StudySessionStageStatus.PAUSED, stage.getStatus());
+        assertEquals(deadline.minusNanos(1), stage.getPausedAt());
+        assertEquals(Duration.ofMinutes(15), stage.getAccumulatedPause());
+        assertEquals(Duration.ofNanos(1), stage.remainingTime(deadline));
+    }
+
+    @Test
     void shouldRejectInvalidResumeTimeWithoutChangingState() {
         var stage = newStage();
         var pausedAt = START.plusSeconds(600);

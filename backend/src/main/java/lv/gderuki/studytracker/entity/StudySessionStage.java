@@ -68,6 +68,10 @@ public class StudySessionStage {
             throw new IllegalArgumentException("Pause time must not be null or before start time");
         }
 
+        if (remainingTime(now).isZero()) {
+            throw new InvalidStageStateException("An expired stage cannot be paused");
+        }
+
         this.pausedAt = now;
         this.status = StudySessionStageStatus.PAUSED;
     }
