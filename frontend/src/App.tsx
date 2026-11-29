@@ -47,16 +47,43 @@ function App() {
   const [completionMessage, setCompletionMessage] = useState<string | null>(null)
 
   useEffect(() => {
+    if (startingTopicId !== null || completingSession) return
     const controller = new AbortController()
-    void fetchActiveSession(controller.signal)
-      .then(session => {
-        if (!controller.signal.aborted) setSessionState({ status: 'success', session })
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setSessionState({ status: 'error' })
-      })
-    return () => controller.abort()
-  }, [sessionAttempt])
+    let requestNumber = 0
+
+    async function loadSession() {
+      const request = ++requestNumber
+      try {
+        const session = await fetchActiveSession(controller.signal)
+        if (!controller.signal.aborted && request === requestNumber) {
+          setSessionState({ status: 'success', session })
+        }
+      } catch {
+        if (!controller.signal.aborted && request === requestNumber) setSessionState({ status: 'error' })
+      }
+    }
+
+    function onVisibilityChange() {
+      if (document.visibilityState === 'visible') void loadSession()
+    }
+
+    function onFocus() {
+      void loadSession()
+    }
+
+    void loadSession()
+    const refresh = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void loadSession()
+    }, 30000)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    window.addEventListener('focus', onFocus)
+    return () => {
+      controller.abort()
+      window.clearInterval(refresh)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [sessionAttempt, startingTopicId, completingSession])
 
   function reloadSession() {
     setSessionState({ status: 'loading' })
@@ -146,6 +173,7 @@ function App() {
   function reload() {
     setState({ status: 'loading' })
     setAttempt(value => value + 1)
+    reloadSession()
   }
 
   return (
@@ -162,7 +190,7 @@ function App() {
             <h1>Учебные темы</h1>
             <p className="intro">Компетенции из требований к аттестации. Начни с одной темы.</p>
           </div>
-          <button onClick={reload} disabled={state.status === 'loading'}>
+          <button onClick={reload} disabled={state.status === 'loading' || startingTopicId !== null || completingSession}>
             {state.status === 'loading' ? 'Загрузка…' : 'Обновить'}
           </button>
         </div>

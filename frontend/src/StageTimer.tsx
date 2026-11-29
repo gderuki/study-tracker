@@ -54,13 +54,19 @@ export default function StageTimer({ sessionId, disabled = false }: { sessionId:
       if (document.visibilityState === 'visible') void load()
     }
 
+    function onFocus() {
+      void load()
+    }
+
     void load()
     const refresh = window.setInterval(() => void load(), 30000)
     document.addEventListener('visibilitychange', onVisibilityChange)
+    window.addEventListener('focus', onFocus)
     return () => {
       controller.abort()
       window.clearInterval(refresh)
       document.removeEventListener('visibilitychange', onVisibilityChange)
+      window.removeEventListener('focus', onFocus)
     }
   }, [sessionId, attempt])
 
@@ -72,15 +78,15 @@ export default function StageTimer({ sessionId, disabled = false }: { sessionId:
     }
   }, [])
 
-  async function changeStage(action: 'pause' | 'resume') {
-    if (disabled || commandController.current) return
+  async function changeStage(action: 'pause' | 'resume' | 'next') {
+    if (disabled || commandController.current || state.status !== 'ready') return
     const controller = new AbortController()
     commandController.current = controller
     ++requestNumber.current
     setChangingStage(true)
     setCommandError(null)
     try {
-      const response = await fetch(`/api/sessions/${sessionId}/stage/${action}`, {
+      const response = await fetch(`/api/sessions/${sessionId}/stage/${action}?stageId=${state.stage.id}`, {
         method: 'POST', signal: controller.signal,
       })
       if (response.status === 404 || response.status === 409) {
@@ -134,12 +140,19 @@ export default function StageTimer({ sessionId, disabled = false }: { sessionId:
     <div className="timer-value" role="timer" aria-live="off" aria-label="Осталось времени">{formatted}</div>
     <progress max={duration} value={progress} aria-label="Прогресс этапа" />
     <p role="status">{remaining === 0
-      ? 'Время этапа истекло. Можно завершить занятие.'
+      ? stage.type === 'INTERVIEW' ? 'Интервью окончено. Можно завершить занятие.' : 'Время этапа истекло. Следующий этап начнётся после нажатия кнопки.'
       : stage.status === 'PAUSED' ? 'Таймер на паузе' : 'Время идёт, даже если закрыть страницу.'}</p>
+    <div className="stage-actions">
     {remaining > 0 && <button disabled={disabled || changingStage}
       onClick={() => void changeStage(stage.status === 'PAUSED' ? 'resume' : 'pause')}>
       {changingStage ? 'Сохраняем…' : stage.status === 'PAUSED' ? 'Продолжить' : 'Пауза'}
     </button>}
+    {stage.type !== 'INTERVIEW' && <button disabled={disabled || changingStage}
+      onClick={() => void changeStage('next')}>
+      {changingStage ? 'Сохраняем…' : stage.type === 'THEORY' ? 'Перейти к практике' : 'Перейти к интервью'}
+    </button>}
+    </div>
+    {stage.type !== 'INTERVIEW' && remaining > 0 && <p>Переход завершит текущий этап досрочно.</p>}
     {commandError && <p role="alert">{commandError}</p>}
   </div>
 }

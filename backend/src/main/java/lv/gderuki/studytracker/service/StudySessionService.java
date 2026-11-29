@@ -6,6 +6,7 @@ import lv.gderuki.studytracker.entity.SessionStatus;
 import lv.gderuki.studytracker.entity.StudySession;
 import lv.gderuki.studytracker.entity.StudySessionStage;
 import lv.gderuki.studytracker.entity.StudySessionStageType;
+import lv.gderuki.studytracker.entity.StudySessionStageStatus;
 import lv.gderuki.studytracker.exception.ActiveSessionAlreadyExistsException;
 import lv.gderuki.studytracker.exception.InvalidSessionStateException;
 import lv.gderuki.studytracker.exception.InvalidStageStateException;
@@ -21,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.Optional;
+import java.util.List;
 
 @RequiredArgsConstructor
 @Service
@@ -69,35 +71,60 @@ public class StudySessionService {
         if (session.getStatus() != SessionStatus.STARTED) {
             return Optional.empty();
         }
-        var now = Instant.now();
-        return studySessionStageRepository.findFirstByOwnerSessionIdOrderByIdDesc(sessionId)
-                .map(stage -> stageResponse(stage, now));
+        return findCurrentStageEntity(sessionId)
+                .map(stage -> stageResponse(stage, Instant.now()));
     }
 
     @Transactional
-    public StudySessionStageResponseDto pauseStage(Long sessionId) {
-        var stage = findStageForUpdate(sessionId);
+    public StudySessionStageResponseDto pauseStage(Long sessionId, Long stageId) {
+        var stage = findStageForUpdate(sessionId, stageId);
         var now = Instant.now();
         stage.pause(now);
         return stageResponse(stage, now);
     }
 
     @Transactional
-    public StudySessionStageResponseDto resumeStage(Long sessionId) {
-        var stage = findStageForUpdate(sessionId);
+    public StudySessionStageResponseDto resumeStage(Long sessionId, Long stageId) {
+        var stage = findStageForUpdate(sessionId, stageId);
         var now = Instant.now();
         stage.resume(now);
         return stageResponse(stage, now);
     }
 
-    private StudySessionStage findStageForUpdate(Long sessionId) {
+    @Transactional
+    public StudySessionStageResponseDto startNextStage(Long sessionId, Long stageId) {
+        var stage = findStageForUpdate(sessionId, stageId);
+        var nextType = switch (stage.getType()) {
+            case THEORY -> StudySessionStageType.PRACTICE;
+            case PRACTICE -> StudySessionStageType.INTERVIEW;
+            case INTERVIEW -> throw new InvalidStageStateException("Interview is the last stage");
+        };
+        var now = Instant.now();
+        stage.complete(now);
+        studySessionStageRepository.flush();
+        var duration = nextType == StudySessionStageType.PRACTICE ? 60 : 30;
+        var nextStage = studySessionStageRepository.save(
+                new StudySessionStage(stage.getOwnerSession(), nextType, duration, now));
+        return stageResponse(nextStage, now);
+    }
+
+    private Optional<StudySessionStage> findCurrentStageEntity(Long sessionId) {
+        return studySessionStageRepository.findByOwnerSessionIdAndStatusIn(sessionId,
+                List.of(StudySessionStageStatus.ONGOING, StudySessionStageStatus.PAUSED));
+    }
+
+    private StudySessionStage findStageForUpdate(Long sessionId, Long stageId) {
         var session = studySessionRepository.findByIdForUpdate(sessionId)
                 .orElseThrow(() -> new SessionNotFoundException("Session not found!"));
         if (session.getStatus() != SessionStatus.STARTED) {
             throw new InvalidSessionStateException("Only a started session can change its stage");
         }
-        return studySessionStageRepository.findFirstByOwnerSessionIdOrderByIdDesc(sessionId)
+        var stage = findCurrentStageEntity(sessionId)
                 .orElseThrow(() -> new InvalidStageStateException("Session has no current stage"));
+        if (!stage.getId().equals(stageId)) {
+            throw new InvalidStageStateException("The current stage has changed");
+        }
+        return stage;
     }
 
     private StudySessionStageResponseDto stageResponse(StudySessionStage stage, Instant now) {
@@ -110,7 +137,9 @@ public class StudySessionService {
         var session = studySessionRepository.findByIdForUpdate(sessionId)
                 .orElseThrow(() -> new SessionNotFoundException("Session not found!"));
 
-        session.completeSession(Instant.now());
+        var now = Instant.now();
+        session.completeSession(now);
+        findCurrentStageEntity(sessionId).ifPresent(stage -> stage.complete(now));
 
         return studySessionRepository.save(session);
     }

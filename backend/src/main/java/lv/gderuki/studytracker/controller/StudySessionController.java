@@ -52,13 +52,18 @@ public class StudySessionController {
     }
 
     @PostMapping("/sessions/{sessionId}/stage/pause")
-    public ResponseEntity<StudySessionStageResponseDto> pauseStage(@PathVariable Long sessionId) {
-        return ResponseEntity.ok(studySessionService.pauseStage(sessionId));
+    public ResponseEntity<StudySessionStageResponseDto> pauseStage(@PathVariable Long sessionId, @RequestParam Long stageId) {
+        return ResponseEntity.ok(studySessionService.pauseStage(sessionId, stageId));
     }
 
     @PostMapping("/sessions/{sessionId}/stage/resume")
-    public ResponseEntity<StudySessionStageResponseDto> resumeStage(@PathVariable Long sessionId) {
-        return ResponseEntity.ok(studySessionService.resumeStage(sessionId));
+    public ResponseEntity<StudySessionStageResponseDto> resumeStage(@PathVariable Long sessionId, @RequestParam Long stageId) {
+        return ResponseEntity.ok(studySessionService.resumeStage(sessionId, stageId));
+    }
+
+    @PostMapping("/sessions/{sessionId}/stage/next")
+    public ResponseEntity<StudySessionStageResponseDto> startNextStage(@PathVariable Long sessionId, @RequestParam Long stageId) {
+        return ResponseEntity.ok(studySessionService.startNextStage(sessionId, stageId));
     }
 
 }

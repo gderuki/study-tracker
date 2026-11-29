@@ -69,8 +69,150 @@ public class StudySessionIntegrationTest {
         studySessionRepository.deleteAll();
     }
 
+    private Long currentStageId(Long sessionId) {
+        return studySessionService.findCurrentStage(sessionId).orElseThrow().id();
+    }
+
     @Test
     void contextLoads() {
+    }
+
+    @Test
+    void shouldAdvanceThroughStagesAndCompleteSession() {
+        var topic = studyTopicRepository.findAll().stream().findFirst().orElseThrow();
+        var session = studySessionService.startSession(topic.getId());
+        var theoryId = currentStageId(session.getId());
+        studySessionService.pauseStage(session.getId(), theoryId);
+
+        restTestClient.post().uri("/api/sessions/{id}/stage/next?stageId={stageId}", session.getId(), theoryId)
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.type").isEqualTo("PRACTICE")
+                .jsonPath("$.status").isEqualTo("ONGOING")
+                .jsonPath("$.durationInMinutes").isEqualTo(60)
+                .jsonPath("$.remainingMillis").isEqualTo(3600000);
+
+        var theory = studySessionStageRepository.findById(theoryId).orElseThrow();
+        assertEquals(StudySessionStageStatus.COMPLETED, theory.getStatus());
+        assertNotNull(theory.getCompletedAt());
+        assertNull(theory.getPausedAt());
+        var practiceId = currentStageId(session.getId());
+        var practice = studySessionStageRepository.findById(practiceId).orElseThrow();
+        assertEquals(theory.getCompletedAt(), practice.getStartedAt());
+        restTestClient.get().uri("/api/sessions/{id}/stage", session.getId())
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.id").isEqualTo(practiceId)
+                .jsonPath("$.type").isEqualTo("PRACTICE");
+
+        for (var command : List.of("next", "pause", "resume")) {
+            restTestClient.post().uri("/api/sessions/{id}/stage/{command}?stageId={stageId}",
+                            session.getId(), command, theoryId)
+                    .exchange().expectStatus().isEqualTo(HttpStatus.CONFLICT);
+        }
+        assertEquals(practiceId, currentStageId(session.getId()));
+        assertEquals(2L, studySessionStageRepository.count());
+
+        restTestClient.post().uri("/api/sessions/{id}/stage/next?stageId={stageId}", session.getId(), practiceId)
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.type").isEqualTo("INTERVIEW")
+                .jsonPath("$.durationInMinutes").isEqualTo(30)
+                .jsonPath("$.remainingMillis").isEqualTo(1800000);
+        var interviewId = currentStageId(session.getId());
+        restTestClient.post().uri("/api/sessions/{id}/stage/next?stageId={stageId}", session.getId(), interviewId)
+                .exchange().expectStatus().isEqualTo(HttpStatus.CONFLICT);
+
+        restTestClient.post().uri("/api/sessions/{id}/complete", session.getId())
+                .exchange().expectStatus().isOk();
+        assertEquals(3L, studySessionStageRepository.count());
+        var completedSession = studySessionRepository.findById(session.getId()).orElseThrow();
+        var interview = studySessionStageRepository.findById(interviewId).orElseThrow();
+        assertEquals(completedSession.getEndTime(), interview.getCompletedAt());
+        for (var stage : studySessionStageRepository.findAll()) {
+            assertEquals(StudySessionStageStatus.COMPLETED, stage.getStatus());
+            assertNotNull(stage.getCompletedAt());
+        }
+        restTestClient.get().uri("/api/sessions/{id}/stage", session.getId())
+                .exchange().expectStatus().isNoContent();
+        restTestClient.post().uri("/api/sessions/{id}/stage/next?stageId={stageId}", session.getId(), interviewId)
+                .exchange().expectStatus().isEqualTo(HttpStatus.CONFLICT);
+    }
+
+    @Test
+    void shouldWaitForManualTransitionAfterExpiration() {
+        var topic = studyTopicRepository.findAll().stream().findFirst().orElseThrow();
+        var startedAt = Instant.now().minusSeconds(7200);
+        var session = studySessionRepository.save(
+                new StudySession(null, startedAt, null, topic, SessionStatus.STARTED));
+        var theory = studySessionStageRepository.save(
+                new StudySessionStage(session, StudySessionStageType.THEORY, 30, startedAt));
+
+        restTestClient.get().uri("/api/sessions/{id}/stage", session.getId())
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.type").isEqualTo("THEORY")
+                .jsonPath("$.remainingMillis").isEqualTo(0);
+        assertEquals(1L, studySessionStageRepository.count());
+
+        var beforeTransition = Instant.now();
+        var practice = studySessionService.startNextStage(session.getId(), theory.getId());
+        var loadedPractice = studySessionStageRepository.findById(practice.id()).orElseThrow();
+        assertFalse(loadedPractice.getStartedAt().isBefore(beforeTransition.minusMillis(1)));
+        assertEquals(3600000, practice.remainingMillis());
+    }
+
+    @Test
+    void shouldRollBackTransitionWhenNextStageCannotBeSaved() {
+        var topic = studyTopicRepository.findAll().stream().findFirst().orElseThrow();
+        var session = studySessionService.startSession(topic.getId());
+        var theoryId = currentStageId(session.getId());
+        studySessionService.pauseStage(session.getId(), theoryId);
+        var pausedTheory = studySessionStageRepository.findById(theoryId).orElseThrow();
+        doThrow(new DataIntegrityViolationException("Stage could not be saved"))
+                .when(studySessionStageRepository).save(any(StudySessionStage.class));
+
+        assertThrows(DataIntegrityViolationException.class,
+                () -> studySessionService.startNextStage(session.getId(), theoryId));
+
+        var theory = studySessionStageRepository.findById(theoryId).orElseThrow();
+        assertEquals(StudySessionStageStatus.PAUSED, theory.getStatus());
+        assertEquals(pausedTheory.getPausedAt(), theory.getPausedAt());
+        assertEquals(pausedTheory.getAccumulatedPause(), theory.getAccumulatedPause());
+        assertNull(theory.getCompletedAt());
+        assertEquals(1L, studySessionStageRepository.count());
+    }
+
+    @Test
+    void shouldAllowOnlyOneConcurrentTransition() throws Exception {
+        var topic = studyTopicRepository.findAll().stream().findFirst().orElseThrow();
+        var session = studySessionService.startSession(topic.getId());
+        var theoryId = currentStageId(session.getId());
+        var ready = new CountDownLatch(2);
+        var start = new CountDownLatch(1);
+        Callable<Integer> nextStage = () -> {
+            ready.countDown();
+            if (!start.await(10, TimeUnit.SECONDS)) {
+                throw new AssertionError("Timed out waiting to advance stage");
+            }
+            return restTestClient.post().uri("/api/sessions/{id}/stage/next?stageId={stageId}", session.getId(), theoryId)
+                    .exchange().expectBody().returnResult().getStatus().value();
+        };
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(nextStage);
+            var second = executor.submit(nextStage);
+            try {
+                assertTrue(ready.await(10, TimeUnit.SECONDS));
+                start.countDown();
+                assertEquals(List.of(200, 409), List.of(first.get(30, TimeUnit.SECONDS),
+                        second.get(30, TimeUnit.SECONDS)).stream().sorted().toList());
+            } finally {
+                start.countDown();
+                first.cancel(true);
+                second.cancel(true);
+                executor.shutdownNow();
+            }
+        }
+        assertEquals(2L, studySessionStageRepository.count());
+        assertEquals(StudySessionStageType.PRACTICE,
+                studySessionService.findCurrentStage(session.getId()).orElseThrow().type());
     }
 
     @Test
@@ -78,7 +220,7 @@ public class StudySessionIntegrationTest {
         var topic = studyTopicRepository.findAll().stream().findFirst().orElseThrow();
         var session = studySessionService.startSession(topic.getId());
 
-        restTestClient.post().uri("/api/sessions/{id}/stage/pause", session.getId())
+        restTestClient.post().uri("/api/sessions/{id}/stage/pause?stageId={stageId}", session.getId(), currentStageId(session.getId()))
                 .exchange().expectStatus().isOk().expectBody()
                 .jsonPath("$.status").isEqualTo("PAUSED")
                 .jsonPath("$.calculatedAt").isNotEmpty();
@@ -92,9 +234,9 @@ public class StudySessionIntegrationTest {
                 .jsonPath("$.status").isEqualTo("PAUSED")
                 .jsonPath("$.remainingMillis").isEqualTo(remaining);
 
-        restTestClient.post().uri("/api/sessions/{id}/stage/pause", session.getId())
+        restTestClient.post().uri("/api/sessions/{id}/stage/pause?stageId={stageId}", session.getId(), currentStageId(session.getId()))
                 .exchange().expectStatus().isEqualTo(HttpStatus.CONFLICT);
-        restTestClient.post().uri("/api/sessions/{id}/stage/resume", session.getId())
+        restTestClient.post().uri("/api/sessions/{id}/stage/resume?stageId={stageId}", session.getId(), currentStageId(session.getId()))
                 .exchange().expectStatus().isOk().expectBody()
                 .jsonPath("$.status").isEqualTo("ONGOING");
 
@@ -103,7 +245,7 @@ public class StudySessionIntegrationTest {
         assertNull(resumedStage.getPausedAt());
         assertTrue(resumedStage.getAccumulatedPause().compareTo(Duration.ZERO) > 0);
         assertTrue(resumedStage.remainingTime(Instant.now()).toMillis() <= remaining);
-        restTestClient.post().uri("/api/sessions/{id}/stage/resume", session.getId())
+        restTestClient.post().uri("/api/sessions/{id}/stage/resume?stageId={stageId}", session.getId(), currentStageId(session.getId()))
                 .exchange().expectStatus().isEqualTo(HttpStatus.CONFLICT);
     }
 
@@ -114,9 +256,9 @@ public class StudySessionIntegrationTest {
                 new StudySession(null, Instant.now(), null, topic, SessionStatus.STARTED));
 
         for (var command : List.of("pause", "resume")) {
-            restTestClient.post().uri("/api/sessions/-1/stage/{command}", command)
+            restTestClient.post().uri("/api/sessions/-1/stage/{command}?stageId=-1", command)
                     .exchange().expectStatus().isNotFound();
-            restTestClient.post().uri("/api/sessions/{id}/stage/{command}", session.getId(), command)
+            restTestClient.post().uri("/api/sessions/{id}/stage/{command}?stageId=-1", session.getId(), command)
                     .exchange().expectStatus().isEqualTo(HttpStatus.CONFLICT);
         }
         assertEquals(0L, studySessionStageRepository.count());
@@ -126,20 +268,21 @@ public class StudySessionIntegrationTest {
     void shouldRejectStageCommandsForCompletedSession() {
         var topic = studyTopicRepository.findAll().stream().findFirst().orElseThrow();
         var session = studySessionService.startSession(topic.getId());
-        studySessionService.pauseStage(session.getId());
+        studySessionService.pauseStage(session.getId(), currentStageId(session.getId()));
         var pausedStage = studySessionStageRepository.findAll().stream().findFirst().orElseThrow();
         studySessionService.completeSession(session.getId());
         var activeSession = studySessionService.startSession(topic.getId());
 
         for (var command : List.of("pause", "resume")) {
-            restTestClient.post().uri("/api/sessions/{id}/stage/{command}", session.getId(), command)
+            restTestClient.post().uri("/api/sessions/{id}/stage/{command}?stageId=-1", session.getId(), command)
                     .exchange().expectStatus().isEqualTo(HttpStatus.CONFLICT);
         }
 
         var stage = studySessionStageRepository.findById(pausedStage.getId()).orElseThrow();
-        assertEquals(StudySessionStageStatus.PAUSED, stage.getStatus());
-        assertEquals(pausedStage.getPausedAt(), stage.getPausedAt());
-        assertEquals(pausedStage.getAccumulatedPause(), stage.getAccumulatedPause());
+        assertEquals(StudySessionStageStatus.COMPLETED, stage.getStatus());
+        assertNull(stage.getPausedAt());
+        assertNotNull(stage.getCompletedAt());
+        assertTrue(stage.getAccumulatedPause().compareTo(pausedStage.getAccumulatedPause()) >= 0);
         assertEquals(activeSession.getId(), studySessionService.findActiveSession().orElseThrow().getId());
     }
 
@@ -152,7 +295,7 @@ public class StudySessionIntegrationTest {
         var stage = studySessionStageRepository.save(
                 new StudySessionStage(session, StudySessionStageType.THEORY, 30, startedAt));
 
-        restTestClient.post().uri("/api/sessions/{id}/stage/pause", session.getId())
+        restTestClient.post().uri("/api/sessions/{id}/stage/pause?stageId={stageId}", session.getId(), currentStageId(session.getId()))
                 .exchange().expectStatus().isEqualTo(HttpStatus.CONFLICT);
 
         var loadedStage = studySessionStageRepository.findById(stage.getId()).orElseThrow();
@@ -172,7 +315,7 @@ public class StudySessionIntegrationTest {
             if (!start.await(10, TimeUnit.SECONDS)) {
                 throw new AssertionError("Timed out waiting to pause stage");
             }
-            return restTestClient.post().uri("/api/sessions/{id}/stage/pause", session.getId())
+            return restTestClient.post().uri("/api/sessions/{id}/stage/pause?stageId={stageId}", session.getId(), currentStageId(session.getId()))
                     .exchange().expectBody().returnResult().getStatus().value();
         };
 

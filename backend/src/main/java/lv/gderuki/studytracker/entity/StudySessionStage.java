@@ -30,6 +30,7 @@ public class StudySessionStage {
     @Column(nullable = false)
     private Instant startedAt;
     private Instant pausedAt;
+    private Instant completedAt;
     @Convert(converter = DurationMillisConverter.class)
     @Column(name = "accumulated_pause_millis", nullable = false)
     private Duration accumulatedPause = Duration.ZERO;
@@ -91,17 +92,33 @@ public class StudySessionStage {
         this.pausedAt = null;
     }
 
+    public void complete(Instant now) {
+        if (status != StudySessionStageStatus.ONGOING && status != StudySessionStageStatus.PAUSED) {
+            throw new InvalidStageStateException("Only an ongoing or paused stage can be completed");
+        }
+        if (now == null || now.isBefore(startedAt) || pausedAt != null && now.isBefore(pausedAt)) {
+            throw new IllegalArgumentException("Completion time must not be null or before stage time");
+        }
+        if (status == StudySessionStageStatus.PAUSED) {
+            accumulatedPause = accumulatedPause.plus(Duration.between(pausedAt, now));
+        }
+        pausedAt = null;
+        completedAt = now;
+        status = StudySessionStageStatus.COMPLETED;
+    }
+
     public Duration remainingTime(Instant now) {
         if (now == null || now.isBefore(startedAt)) {
             throw new IllegalArgumentException(
                     "Calculation time must not be null or before start time");
         }
 
-        if (status != StudySessionStageStatus.ONGOING && status != StudySessionStageStatus.PAUSED) {
-            throw new InvalidStageStateException("Remaining time requires an ongoing or paused stage");
-        }
-
-        var calculatedAt = status == StudySessionStageStatus.PAUSED ? pausedAt : now;
+        var calculatedAt = switch (status) {
+            case ONGOING -> now;
+            case PAUSED -> pausedAt;
+            case COMPLETED -> completedAt;
+            default -> throw new InvalidStageStateException("Stage has not started");
+        };
         var studyTime = Duration.between(startedAt, calculatedAt).minus(accumulatedPause);
         var remaining = Duration.ofMinutes(durationInMinutes).minus(studyTime);
 
