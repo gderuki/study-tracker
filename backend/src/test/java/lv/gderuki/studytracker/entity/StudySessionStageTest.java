@@ -107,6 +107,56 @@ class StudySessionStageTest {
         return new StudySessionStage(session(), StudySessionStageType.THEORY, 30, START);
     }
 
+    @Test
+    void shouldCalculateRemainingTimeWithoutPauses() {
+        var stage = newStage();
+        assertEquals(Duration.ofMinutes(30), stage.remainingTime(START));
+        assertEquals(Duration.ofMinutes(20), stage.remainingTime(START.plusSeconds(600)));
+        assertOngoing(stage);
+    }
+
+    @Test
+    void shouldFreezeRemainingTimeWhilePaused() {
+        var stage = newStage();
+        var pausedAt = START.plusSeconds(600);
+        stage.pause(pausedAt);
+        assertEquals(Duration.ofMinutes(20), stage.remainingTime(pausedAt));
+        assertEquals(Duration.ofMinutes(20), stage.remainingTime(START.plusSeconds(7200)));
+        assertPaused(stage, pausedAt);
+    }
+
+    @Test
+    void shouldCalculateRemainingTimeAfterMultiplePauses() {
+        var stage = newStage();
+        stage.pause(START.plusSeconds(600));
+        stage.resume(START.plusSeconds(1500));
+        stage.pause(START.plusSeconds(1800));
+        stage.resume(START.plusSeconds(2400));
+
+        assertEquals(Duration.ofMinutes(15), stage.remainingTime(START.plusSeconds(2400)));
+        assertEquals(Duration.ofMinutes(10), stage.remainingTime(START.plusSeconds(2700)));
+        stage.pause(START.plusSeconds(2700));
+        assertEquals(Duration.ofMinutes(10), stage.remainingTime(START.plusSeconds(7200)));
+        assertEquals(Duration.ofMinutes(25), stage.getAccumulatedPause());
+    }
+
+    @Test
+    void shouldReturnZeroAtAndAfterDeadline() {
+        var stage = newStage();
+        assertEquals(Duration.ofNanos(1), stage.remainingTime(START.plusSeconds(1800).minusNanos(1)));
+        assertEquals(Duration.ZERO, stage.remainingTime(START.plusSeconds(1800)));
+        assertEquals(Duration.ZERO, stage.remainingTime(START.plusSeconds(7200)));
+        assertOngoing(stage);
+    }
+
+    @Test
+    void shouldRejectInvalidCalculationTimeWithoutChangingState() {
+        var stage = newStage();
+        assertThrows(IllegalArgumentException.class, () -> stage.remainingTime(null));
+        assertThrows(IllegalArgumentException.class, () -> stage.remainingTime(START.minusNanos(1)));
+        assertOngoing(stage);
+    }
+
     private StudySession session() {
         var topic = new StudyTopic(null, "Testing", "Java", "Stage tests", false);
         return new StudySession(null, START, null, topic, SessionStatus.STARTED);

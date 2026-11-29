@@ -86,4 +86,21 @@ public class StudySessionStage {
         this.status = StudySessionStageStatus.ONGOING;
         this.pausedAt = null;
     }
+
+    public Duration remainingTime(Instant now) {
+        if (now == null || now.isBefore(startedAt)) {
+            throw new IllegalArgumentException(
+                    "Calculation time must not be null or before start time");
+        }
+
+        if (status != StudySessionStageStatus.ONGOING && status != StudySessionStageStatus.PAUSED) {
+            throw new InvalidStageStateException("Remaining time requires an ongoing or paused stage");
+        }
+
+        var calculatedAt = status == StudySessionStageStatus.PAUSED ? pausedAt : now;
+        var studyTime = Duration.between(startedAt, calculatedAt).minus(accumulatedPause);
+        var remaining = Duration.ofMinutes(durationInMinutes).minus(studyTime);
+
+        return remaining.isNegative() ? Duration.ZERO : remaining;
+    }
 }
