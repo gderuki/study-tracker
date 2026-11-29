@@ -23,6 +23,8 @@ public class StudyTopic {
     private Boolean isNiceToHave;
     @Column(name = "stage_duration_seconds")
     private Integer stageDurationSeconds;
+    @Column(name = "is_test_topic", nullable = false)
+    private boolean testTopic;
 
     public StudyTopic(Long id, String title, String description, String category, Boolean isNiceToHave) {
         this.id = id;

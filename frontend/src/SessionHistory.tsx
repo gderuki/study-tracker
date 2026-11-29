@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { formatDuration } from './formatDuration'
 
 type HistoryStage = {
   type: 'THEORY' | 'PRACTICE' | 'INTERVIEW'
@@ -22,15 +23,6 @@ type HistoryState =
   | { status: 'ready'; data: HistoryPage }
 
 const stageNames = { THEORY: 'Теория', PRACTICE: 'Практика', INTERVIEW: 'Интервью' }
-
-function formatDuration(millis: number | null) {
-  if (millis === null) return 'Нет данных'
-  if (millis > 0 && millis < 1000) return 'Меньше секунды'
-  const seconds = Math.floor(millis / 1000)
-  const hours = Math.floor(seconds / 3600)
-  const minutes = Math.floor(seconds % 3600 / 60)
-  return `${hours > 0 ? `${hours} ч ` : ''}${minutes} мин ${seconds % 60} сек`
-}
 
 export default function SessionHistory({ refreshKey }: { refreshKey: number }) {
   const [state, setState] = useState<HistoryState>({ status: 'loading' })

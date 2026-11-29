@@ -82,3 +82,11 @@ footer { padding: 24px 0; border-top: 1px solid #dce3ed; color: #53647b; font-si
 .history-session summary { cursor: pointer; margin-top: 16px; color: #244b84; }
 .history-stages { list-style: none; padding: 0; margin-top: 12px; }
 .history-stages li { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 8px 0; border-bottom: 1px solid #dce3ed; }
+.app-navigation { display: flex; flex-wrap: wrap; gap: 16px; }
+.statistics-totals { display: flex; flex-wrap: wrap; gap: 12px 28px; margin: 20px 0; }
+.statistics-table { overflow-x: auto; margin-top: 20px; border: 1px solid #dce3ed; border-radius: 12px; background: #fff; }
+.statistics-table table { width: 100%; border-collapse: collapse; text-align: left; }
+.statistics-table caption { text-align: left; padding: 20px; font-weight: 650; }
+.statistics-table th, .statistics-table td { padding: 14px 20px; border-top: 1px solid #dce3ed; vertical-align: top; }
+.statistics-table td { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.statistics-table .badge { display: inline-block; margin-top: 6px; }

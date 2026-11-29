@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import './App.css'
 import StageTimer from './StageTimer'
 import SessionHistory from './SessionHistory'
+import TopicStatistics from './TopicStatistics'
 
 type StudyTopic = {
   id: number
@@ -181,7 +182,10 @@ function App() {
     <div className="app">
       <header className="topbar">
         <a className="brand" href="/">Study Tracker<span>Lead Backend Developer</span></a>
-        <a href="#history">История занятий</a>
+        <nav className="app-navigation" aria-label="Разделы приложения">
+          <a href="#history">История занятий</a>
+          <a href="#statistics">Статистика</a>
+        </nav>
         <span className="assessment">Аттестация · 29 января 2027</span>
       </header>
 
@@ -262,6 +266,7 @@ function App() {
             </>
           )}
         </div>
+        <TopicStatistics refreshKey={sessionAttempt} />
         <SessionHistory refreshKey={sessionAttempt} />
       </main>
       <footer>Study Tracker · Учимся последовательно</footer>

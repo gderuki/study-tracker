@@ -1,6 +1,7 @@
 package lv.gderuki.studytracker;
 
 import com.jayway.jsonpath.JsonPath;
+import lv.gderuki.studytracker.dto.TopicStatisticsResponseDto;
 import lv.gderuki.studytracker.entity.SessionStatus;
 import lv.gderuki.studytracker.entity.StudySession;
 import lv.gderuki.studytracker.entity.StudySessionStage;
@@ -75,6 +76,83 @@ public class StudySessionIntegrationTest {
 
     @Test
     void contextLoads() {
+    }
+
+    @Test
+    void shouldReturnZeroStatisticsAndExcludeTestTopicsByDefault() {
+        var topic = studyTopicRepository.findAll().stream().filter(t -> !t.isTestTopic()).findFirst().orElseThrow();
+        studySessionService.startSession(topic.getId());
+
+        var topics = restTestClient.get().uri("/api/statistics/topics")
+                .exchange().expectStatus().isOk().expectBody(TopicStatisticsResponseDto[].class)
+                .returnResult().getResponseBody();
+        assertNotNull(topics);
+        assertEquals(3, topics.length);
+        for (var statistics : topics) {
+            assertFalse(statistics.testTopic());
+            assertEquals(0, statistics.completedSessions());
+            assertEquals(0, statistics.incompleteSessions());
+            assertEquals(0, statistics.activeMillis());
+        }
+
+        var withTests = restTestClient.get().uri("/api/statistics/topics?includeTestTopics=true")
+                .exchange().expectStatus().isOk().expectBody(TopicStatisticsResponseDto[].class)
+                .returnResult().getResponseBody();
+        assertNotNull(withTests);
+        assertEquals(4, withTests.length);
+        assertEquals(1, java.util.Arrays.stream(withTests).filter(TopicStatisticsResponseDto::testTopic).count());
+        restTestClient.get().uri("/api/statistics/topics?includeTestTopics=invalid")
+                .exchange().expectStatus().isBadRequest();
+    }
+
+    @Test
+    void shouldAggregateKnownSessionsAndKeepIncompleteSessionsSeparate() {
+        var topic = studyTopicRepository.findAll().stream().filter(t -> !t.isTestTopic()).findFirst().orElseThrow();
+        var testTopic = studyTopicRepository.findAll().stream().filter(t -> t.isTestTopic()).findFirst().orElseThrow();
+        var start = Instant.parse("2026-11-29T10:00:00Z");
+        var known = studySessionRepository.save(new StudySession(null, start, start.plusSeconds(420), topic, SessionStatus.COMPLETED));
+        var theory = new StudySessionStage(known, StudySessionStageType.THEORY, 1800, start);
+        theory.pause(start.plusSeconds(60));
+        theory.resume(start.plusSeconds(120));
+        theory.complete(start.plusSeconds(300));
+        var practice = new StudySessionStage(known, StudySessionStageType.PRACTICE, 3600, start.plusSeconds(300));
+        practice.complete(start.plusSeconds(420));
+        studySessionStageRepository.saveAll(List.of(theory, practice));
+
+        var incomplete = studySessionRepository.save(new StudySession(null, start, start.plusSeconds(120), topic, SessionStatus.COMPLETED));
+        var knownTheory = new StudySessionStage(incomplete, StudySessionStageType.THEORY, 1800, start);
+        knownTheory.complete(start.plusSeconds(60));
+        var unknownPractice = new StudySessionStage(incomplete, StudySessionStageType.PRACTICE, 3600, start.plusSeconds(60));
+        studySessionStageRepository.saveAll(List.of(knownTheory, unknownPractice));
+        studySessionRepository.save(new StudySession(null, start, null, topic, SessionStatus.COMPLETED));
+        var testSession = studySessionRepository.save(new StudySession(null, start, start.plusSeconds(10), testTopic, SessionStatus.COMPLETED));
+        var testStage = new StudySessionStage(testSession, StudySessionStageType.THEORY, 3, start);
+        testStage.complete(start.plusSeconds(10));
+        studySessionStageRepository.save(testStage);
+        studySessionService.startSession(topic.getId());
+
+        var topics = restTestClient.get().uri("/api/statistics/topics")
+                .exchange().expectStatus().isOk().expectBody(TopicStatisticsResponseDto[].class)
+                .returnResult().getResponseBody();
+        assertNotNull(topics);
+        var statistics = java.util.Arrays.stream(topics).filter(t -> t.topicId().equals(topic.getId())).findFirst().orElseThrow();
+        assertEquals(topic.getId(), topics[0].topicId());
+        assertEquals(3, statistics.completedSessions());
+        assertEquals(2, statistics.incompleteSessions());
+        assertEquals(360000, statistics.activeMillis());
+        assertEquals(240000, statistics.theoryMillis());
+        assertEquals(120000, statistics.practiceMillis());
+        assertEquals(0, statistics.interviewMillis());
+        assertEquals(statistics.activeMillis(), theory.activeTime().orElseThrow().toMillis() + practice.activeTime().orElseThrow().toMillis());
+
+        var withTests = restTestClient.get().uri("/api/statistics/topics?includeTestTopics=true")
+                .exchange().expectStatus().isOk().expectBody(TopicStatisticsResponseDto[].class)
+                .returnResult().getResponseBody();
+        assertNotNull(withTests);
+        var testStatistics = java.util.Arrays.stream(withTests).filter(t -> t.testTopic()).findFirst().orElseThrow();
+        assertEquals(1, testStatistics.completedSessions());
+        assertEquals(3000, testStatistics.activeMillis());
+        assertEquals(3000, testStatistics.theoryMillis());
     }
 
     @Test
