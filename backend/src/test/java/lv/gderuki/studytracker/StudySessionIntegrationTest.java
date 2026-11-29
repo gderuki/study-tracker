@@ -9,6 +9,7 @@ import lv.gderuki.studytracker.entity.StudySessionStageType;
 import lv.gderuki.studytracker.repository.StudySessionRepository;
 import lv.gderuki.studytracker.repository.StudySessionStageRepository;
 import lv.gderuki.studytracker.repository.StudyTopicRepository;
+import lv.gderuki.studytracker.service.StudySessionService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,6 +18,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.client.RestTestClient;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -33,6 +36,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Testcontainers
@@ -52,8 +57,11 @@ public class StudySessionIntegrationTest {
     @Autowired
     private StudySessionRepository studySessionRepository;
 
-    @Autowired
+    @MockitoSpyBean
     private StudySessionStageRepository studySessionStageRepository;
+
+    @Autowired
+    private StudySessionService studySessionService;
 
     @BeforeEach
     public void setup() {
@@ -63,6 +71,22 @@ public class StudySessionIntegrationTest {
 
     @Test
     void contextLoads() {
+    }
+
+    @Test
+    void shouldRollBackSessionWhenStageCannotBeSaved() {
+        var topic = studyTopicRepository.findAll().stream()
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("No topic found!"));
+
+        doThrow(new DataIntegrityViolationException("Stage could not be saved"))
+                .when(studySessionStageRepository).save(any(StudySessionStage.class));
+
+        assertThrows(DataIntegrityViolationException.class,
+                () -> studySessionService.startSession(topic.getId()));
+
+        assertEquals(0L, studySessionRepository.count());
+        assertEquals(0L, studySessionStageRepository.count());
     }
 
     @Test
@@ -138,6 +162,15 @@ public class StudySessionIntegrationTest {
         assertEquals(SessionStatus.STARTED, savedSession.getStatus());
         assertNotNull(savedSession.getStartTime());
         assertNull(savedSession.getEndTime());
+        assertEquals(1L, studySessionStageRepository.count());
+        var stage = studySessionStageRepository.findAll().getFirst();
+        assertEquals(savedSession.getId(), stage.getOwnerSession().getId());
+        assertEquals(StudySessionStageType.THEORY, stage.getType());
+        assertEquals(30, stage.getDurationInMinutes());
+        assertEquals(StudySessionStageStatus.ONGOING, stage.getStatus());
+        assertEquals(savedSession.getStartTime(), stage.getStartedAt());
+        assertEquals(Duration.ZERO, stage.getAccumulatedPause());
+        assertNull(stage.getPausedAt());
     }
 
     @Test
@@ -153,6 +186,7 @@ public class StudySessionIntegrationTest {
                 .expectStatus().isNotFound();
 
         assertEquals(0L, studySessionRepository.count());
+        assertEquals(0L, studySessionStageRepository.count());
     }
 
     @Test
@@ -181,6 +215,7 @@ public class StudySessionIntegrationTest {
 
         assertEquals(1L, studySessionRepository.count());
         var body = firstResponse.getResponseBody();
+        assertEquals(1L, studySessionStageRepository.count());
         assertNotNull(body);
         Number sessionId = JsonPath.read(new String(body, StandardCharsets.UTF_8), "$.id");
 
@@ -226,11 +261,6 @@ public class StudySessionIntegrationTest {
 
     @Test
     void shouldReturnNoContentWhenNoActiveSession() {
-        var topic = studyTopicRepository.findAll().stream()
-                .filter(t -> t.getIsNiceToHave().equals(false))
-                .findFirst()
-                .orElseThrow(() -> new AssertionError("No topic found!"));
-
         restTestClient.get()
                 .uri("/api/sessions/active")
                 .accept(MediaType.APPLICATION_JSON)
@@ -290,6 +320,8 @@ public class StudySessionIntegrationTest {
         assertEquals(topic.getId(), activeSession.getTopic().getId());
         assertNotNull(activeSession.getStartTime());
         assertNull(activeSession.getEndTime());
+        assertEquals(1L, studySessionStageRepository.count());
+        assertEquals(activeSession.getId(), studySessionStageRepository.findAll().getFirst().getOwnerSession().getId());
     }
 
     @Test
