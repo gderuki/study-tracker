@@ -7,6 +7,8 @@ import lv.gderuki.studytracker.entity.StudySession;
 import lv.gderuki.studytracker.entity.StudySessionStage;
 import lv.gderuki.studytracker.entity.StudySessionStageType;
 import lv.gderuki.studytracker.exception.ActiveSessionAlreadyExistsException;
+import lv.gderuki.studytracker.exception.InvalidSessionStateException;
+import lv.gderuki.studytracker.exception.InvalidStageStateException;
 import lv.gderuki.studytracker.exception.SessionNotFoundException;
 import lv.gderuki.studytracker.exception.TopicNotFoundException;
 import lv.gderuki.studytracker.repository.StudySessionRepository;
@@ -69,12 +71,43 @@ public class StudySessionService {
         }
         var now = Instant.now();
         return studySessionStageRepository.findFirstByOwnerSessionIdOrderByIdDesc(sessionId)
-                .map(stage -> new StudySessionStageResponseDto(stage.getId(), stage.getType(),
-                        stage.getStatus(), stage.getDurationInMinutes(), stage.remainingTime(now).toMillis(), now));
+                .map(stage -> stageResponse(stage, now));
     }
 
+    @Transactional
+    public StudySessionStageResponseDto pauseStage(Long sessionId) {
+        var stage = findStageForUpdate(sessionId);
+        var now = Instant.now();
+        stage.pause(now);
+        return stageResponse(stage, now);
+    }
+
+    @Transactional
+    public StudySessionStageResponseDto resumeStage(Long sessionId) {
+        var stage = findStageForUpdate(sessionId);
+        var now = Instant.now();
+        stage.resume(now);
+        return stageResponse(stage, now);
+    }
+
+    private StudySessionStage findStageForUpdate(Long sessionId) {
+        var session = studySessionRepository.findByIdForUpdate(sessionId)
+                .orElseThrow(() -> new SessionNotFoundException("Session not found!"));
+        if (session.getStatus() != SessionStatus.STARTED) {
+            throw new InvalidSessionStateException("Only a started session can change its stage");
+        }
+        return studySessionStageRepository.findFirstByOwnerSessionIdOrderByIdDesc(sessionId)
+                .orElseThrow(() -> new InvalidStageStateException("Session has no current stage"));
+    }
+
+    private StudySessionStageResponseDto stageResponse(StudySessionStage stage, Instant now) {
+        return new StudySessionStageResponseDto(stage.getId(), stage.getType(), stage.getStatus(),
+                stage.getDurationInMinutes(), stage.remainingTime(now).toMillis(), now);
+    }
+
+    @Transactional
     public StudySession completeSession(Long sessionId) {
-        var session = studySessionRepository.findById(sessionId)
+        var session = studySessionRepository.findByIdForUpdate(sessionId)
                 .orElseThrow(() -> new SessionNotFoundException("Session not found!"));
 
         session.completeSession(Instant.now());

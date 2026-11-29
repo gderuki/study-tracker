@@ -74,6 +74,129 @@ public class StudySessionIntegrationTest {
     }
 
     @Test
+    void shouldPauseResumeAndRestoreStage() {
+        var topic = studyTopicRepository.findAll().stream().findFirst().orElseThrow();
+        var session = studySessionService.startSession(topic.getId());
+
+        restTestClient.post().uri("/api/sessions/{id}/stage/pause", session.getId())
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.status").isEqualTo("PAUSED")
+                .jsonPath("$.calculatedAt").isNotEmpty();
+
+        var pausedStage = studySessionStageRepository.findAll().stream().findFirst().orElseThrow();
+        var remaining = pausedStage.remainingTime(Instant.now()).toMillis();
+        assertEquals(StudySessionStageStatus.PAUSED, pausedStage.getStatus());
+        assertNotNull(pausedStage.getPausedAt());
+        restTestClient.get().uri("/api/sessions/{id}/stage", session.getId())
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.status").isEqualTo("PAUSED")
+                .jsonPath("$.remainingMillis").isEqualTo(remaining);
+
+        restTestClient.post().uri("/api/sessions/{id}/stage/pause", session.getId())
+                .exchange().expectStatus().isEqualTo(HttpStatus.CONFLICT);
+        restTestClient.post().uri("/api/sessions/{id}/stage/resume", session.getId())
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.status").isEqualTo("ONGOING");
+
+        var resumedStage = studySessionStageRepository.findAll().stream().findFirst().orElseThrow();
+        assertEquals(StudySessionStageStatus.ONGOING, resumedStage.getStatus());
+        assertNull(resumedStage.getPausedAt());
+        assertTrue(resumedStage.getAccumulatedPause().compareTo(Duration.ZERO) > 0);
+        assertTrue(resumedStage.remainingTime(Instant.now()).toMillis() <= remaining);
+        restTestClient.post().uri("/api/sessions/{id}/stage/resume", session.getId())
+                .exchange().expectStatus().isEqualTo(HttpStatus.CONFLICT);
+    }
+
+    @Test
+    void shouldRejectStageCommandsForMissingAndLegacySessions() {
+        var topic = studyTopicRepository.findAll().stream().findFirst().orElseThrow();
+        var session = studySessionRepository.save(
+                new StudySession(null, Instant.now(), null, topic, SessionStatus.STARTED));
+
+        for (var command : List.of("pause", "resume")) {
+            restTestClient.post().uri("/api/sessions/-1/stage/{command}", command)
+                    .exchange().expectStatus().isNotFound();
+            restTestClient.post().uri("/api/sessions/{id}/stage/{command}", session.getId(), command)
+                    .exchange().expectStatus().isEqualTo(HttpStatus.CONFLICT);
+        }
+        assertEquals(0L, studySessionStageRepository.count());
+    }
+
+    @Test
+    void shouldRejectStageCommandsForCompletedSession() {
+        var topic = studyTopicRepository.findAll().stream().findFirst().orElseThrow();
+        var session = studySessionService.startSession(topic.getId());
+        studySessionService.pauseStage(session.getId());
+        var pausedStage = studySessionStageRepository.findAll().stream().findFirst().orElseThrow();
+        studySessionService.completeSession(session.getId());
+        var activeSession = studySessionService.startSession(topic.getId());
+
+        for (var command : List.of("pause", "resume")) {
+            restTestClient.post().uri("/api/sessions/{id}/stage/{command}", session.getId(), command)
+                    .exchange().expectStatus().isEqualTo(HttpStatus.CONFLICT);
+        }
+
+        var stage = studySessionStageRepository.findById(pausedStage.getId()).orElseThrow();
+        assertEquals(StudySessionStageStatus.PAUSED, stage.getStatus());
+        assertEquals(pausedStage.getPausedAt(), stage.getPausedAt());
+        assertEquals(pausedStage.getAccumulatedPause(), stage.getAccumulatedPause());
+        assertEquals(activeSession.getId(), studySessionService.findActiveSession().orElseThrow().getId());
+    }
+
+    @Test
+    void shouldRejectPausingExpiredStage() {
+        var topic = studyTopicRepository.findAll().stream().findFirst().orElseThrow();
+        var startedAt = Instant.now().minusSeconds(3600);
+        var session = studySessionRepository.save(
+                new StudySession(null, startedAt, null, topic, SessionStatus.STARTED));
+        var stage = studySessionStageRepository.save(
+                new StudySessionStage(session, StudySessionStageType.THEORY, 30, startedAt));
+
+        restTestClient.post().uri("/api/sessions/{id}/stage/pause", session.getId())
+                .exchange().expectStatus().isEqualTo(HttpStatus.CONFLICT);
+
+        var loadedStage = studySessionStageRepository.findById(stage.getId()).orElseThrow();
+        assertEquals(StudySessionStageStatus.ONGOING, loadedStage.getStatus());
+        assertNull(loadedStage.getPausedAt());
+        assertEquals(Duration.ZERO, loadedStage.getAccumulatedPause());
+    }
+
+    @Test
+    void shouldAllowOnlyOneConcurrentPause() throws Exception {
+        var topic = studyTopicRepository.findAll().stream().findFirst().orElseThrow();
+        var session = studySessionService.startSession(topic.getId());
+        var ready = new CountDownLatch(2);
+        var start = new CountDownLatch(1);
+        Callable<Integer> pauseStage = () -> {
+            ready.countDown();
+            if (!start.await(10, TimeUnit.SECONDS)) {
+                throw new AssertionError("Timed out waiting to pause stage");
+            }
+            return restTestClient.post().uri("/api/sessions/{id}/stage/pause", session.getId())
+                    .exchange().expectBody().returnResult().getStatus().value();
+        };
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(pauseStage);
+            var second = executor.submit(pauseStage);
+            try {
+                assertTrue(ready.await(10, TimeUnit.SECONDS));
+                start.countDown();
+                assertEquals(List.of(200, 409), List.of(first.get(30, TimeUnit.SECONDS),
+                        second.get(30, TimeUnit.SECONDS)).stream().sorted().toList());
+            } finally {
+                start.countDown();
+                first.cancel(true);
+                second.cancel(true);
+                executor.shutdownNow();
+            }
+        }
+        var stage = studySessionStageRepository.findAll().stream().findFirst().orElseThrow();
+        assertEquals(StudySessionStageStatus.PAUSED, stage.getStatus());
+        assertEquals(Duration.ZERO, stage.getAccumulatedPause());
+    }
+
+    @Test
     void shouldReturnCurrentStageAndRestorePausedRemainingTime() {
         var topic = studyTopicRepository.findAll().getFirst();
         var session = studySessionService.startSession(topic.getId());

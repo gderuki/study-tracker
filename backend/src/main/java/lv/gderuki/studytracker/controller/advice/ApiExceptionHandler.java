@@ -2,6 +2,7 @@ package lv.gderuki.studytracker.controller.advice;
 
 import lv.gderuki.studytracker.exception.ActiveSessionAlreadyExistsException;
 import lv.gderuki.studytracker.exception.InvalidSessionStateException;
+import lv.gderuki.studytracker.exception.InvalidStageStateException;
 import lv.gderuki.studytracker.exception.SessionNotFoundException;
 import lv.gderuki.studytracker.exception.TopicNotFoundException;
 import org.springframework.http.HttpStatus;
@@ -39,9 +40,9 @@ public class ApiExceptionHandler {
                 .body(exception.getMessage());
     }
 
-    @ExceptionHandler(InvalidSessionStateException.class)
+    @ExceptionHandler({InvalidSessionStateException.class, InvalidStageStateException.class})
     public ResponseEntity<String> handleInvalidSessionStateException(
-            InvalidSessionStateException exception
+            RuntimeException exception
     ) {
         return ResponseEntity
                 .status(HttpStatus.CONFLICT)

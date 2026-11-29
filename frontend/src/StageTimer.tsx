@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 type Stage = {
   id: number
@@ -17,32 +17,36 @@ type TimerState =
 
 const stageNames = { THEORY: 'Теория', PRACTICE: 'Практика', INTERVIEW: 'Интервью' }
 
-export default function StageTimer({ sessionId }: { sessionId: number }) {
+export default function StageTimer({ sessionId, disabled = false }: { sessionId: number; disabled?: boolean }) {
   const [state, setState] = useState<TimerState>({ status: 'loading' })
   const [now, setNow] = useState(() => performance.now())
   const [attempt, setAttempt] = useState(0)
+  const [changingStage, setChangingStage] = useState(false)
+  const [commandError, setCommandError] = useState<string | null>(null)
+  const requestNumber = useRef(0)
+  const commandController = useRef<AbortController | null>(null)
 
   useEffect(() => {
     const controller = new AbortController()
-    let requestNumber = 0
 
     async function load() {
-      const request = ++requestNumber
+      if (commandController.current) return
+      const request = ++requestNumber.current
       try {
         const response = await fetch(`/api/sessions/${sessionId}/stage`, { signal: controller.signal })
         if (response.status === 204) {
-          if (!controller.signal.aborted && request === requestNumber) setState({ status: 'empty' })
+          if (!controller.signal.aborted && request === requestNumber.current) setState({ status: 'empty' })
           return
         }
         if (response.status !== 200) throw new Error('Could not load stage')
         const stage: Stage = await response.json()
-        if (!controller.signal.aborted && request === requestNumber) {
+        if (!controller.signal.aborted && request === requestNumber.current) {
           const receivedAt = performance.now()
           setNow(receivedAt)
           setState({ status: 'ready', stage, receivedAt })
         }
       } catch {
-        if (!controller.signal.aborted && request === requestNumber) setState({ status: 'error' })
+        if (!controller.signal.aborted && request === requestNumber.current) setState({ status: 'error' })
       }
     }
 
@@ -62,13 +66,58 @@ export default function StageTimer({ sessionId }: { sessionId: number }) {
 
   useEffect(() => {
     const tick = window.setInterval(() => setNow(performance.now()), 250)
-    return () => window.clearInterval(tick)
+    return () => {
+      window.clearInterval(tick)
+      commandController.current?.abort()
+    }
   }, [])
 
+  async function changeStage(action: 'pause' | 'resume') {
+    if (disabled || commandController.current) return
+    const controller = new AbortController()
+    commandController.current = controller
+    ++requestNumber.current
+    setChangingStage(true)
+    setCommandError(null)
+    try {
+      const response = await fetch(`/api/sessions/${sessionId}/stage/${action}`, {
+        method: 'POST', signal: controller.signal,
+      })
+      if (response.status === 404 || response.status === 409) {
+        if (controller.signal.aborted) return
+        setCommandError('Состояние занятия уже изменилось. Обновляем таймер.')
+        setState({ status: 'loading' })
+        return
+      }
+      if (response.status !== 200) throw new Error('Could not change stage')
+      const stage: Stage = await response.json()
+      if (!controller.signal.aborted) {
+        const receivedAt = performance.now()
+        setNow(receivedAt)
+        setState({ status: 'ready', stage, receivedAt })
+      }
+    } catch {
+      if (!controller.signal.aborted) {
+        setCommandError('Не удалось подтвердить изменение. Проверяем состояние таймера.')
+        setState({ status: 'loading' })
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        commandController.current = null
+        setChangingStage(false)
+        setAttempt(value => value + 1)
+      }
+    }
+  }
+
   if (state.status === 'loading') return <p role="status">Загружаем таймер…</p>
-  if (state.status === 'empty') return <p>Для этого занятия нет текущего этапа. Таймер появится при запуске нового занятия.</p>
+  if (state.status === 'empty') return <div>
+    <p>Для этого занятия нет текущего этапа. Таймер появится при запуске нового занятия.</p>
+    {commandError && <p role="alert">{commandError}</p>}
+  </div>
   if (state.status === 'error') return <div role="alert">
     <p>Не удалось обновить таймер.</p>
+    {commandError && <p>{commandError}</p>}
     <button onClick={() => setAttempt(value => value + 1)}>Повторить загрузку таймера</button>
   </div>
 
@@ -87,5 +136,10 @@ export default function StageTimer({ sessionId }: { sessionId: number }) {
     <p role="status">{remaining === 0
       ? 'Время этапа истекло. Можно завершить занятие.'
       : stage.status === 'PAUSED' ? 'Таймер на паузе' : 'Время идёт, даже если закрыть страницу.'}</p>
+    {remaining > 0 && <button disabled={disabled || changingStage}
+      onClick={() => void changeStage(stage.status === 'PAUSED' ? 'resume' : 'pause')}>
+      {changingStage ? 'Сохраняем…' : stage.status === 'PAUSED' ? 'Продолжить' : 'Пауза'}
+    </button>}
+    {commandError && <p role="alert">{commandError}</p>}
   </div>
 }

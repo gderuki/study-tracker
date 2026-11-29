@@ -51,4 +51,14 @@ public class StudySessionController {
                 .orElseGet(() -> ResponseEntity.noContent().build());
     }
 
+    @PostMapping("/sessions/{sessionId}/stage/pause")
+    public ResponseEntity<StudySessionStageResponseDto> pauseStage(@PathVariable Long sessionId) {
+        return ResponseEntity.ok(studySessionService.pauseStage(sessionId));
+    }
+
+    @PostMapping("/sessions/{sessionId}/stage/resume")
+    public ResponseEntity<StudySessionStageResponseDto> resumeStage(@PathVariable Long sessionId) {
+        return ResponseEntity.ok(studySessionService.resumeStage(sessionId));
+    }
+
 }

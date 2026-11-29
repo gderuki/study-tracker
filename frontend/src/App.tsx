@@ -183,7 +183,7 @@ function App() {
               <p><span className="badge">В процессе · {activeSession.status}</span></p>
               <p className="session-time">Начало: <time dateTime={activeSession.startTime}>{new Date(activeSession.startTime).toLocaleString('ru-RU')}</time></p>
               <p>Заверши текущее занятие, чтобы начать новое.</p>
-              <StageTimer key={`${activeSession.id}-${sessionAttempt}`} sessionId={activeSession.id} />
+              <StageTimer key={`${activeSession.id}-${sessionAttempt}`} sessionId={activeSession.id} disabled={completingSession} />
               <button className="complete-button" onClick={() => void completeSession()} disabled={completingSession || startingTopicId !== null}>
                 {completingSession ? 'Завершаем…' : 'Завершить занятие'}
               </button>
