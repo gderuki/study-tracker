@@ -3,6 +3,7 @@ package lv.gderuki.studytracker.controller;
 import lombok.AllArgsConstructor;
 import lv.gderuki.studytracker.dto.StudySessionRequestDto;
 import lv.gderuki.studytracker.dto.StudySessionResponseDto;
+import lv.gderuki.studytracker.dto.StudySessionStageResponseDto;
 import lv.gderuki.studytracker.mapper.StudyTrackerMapper;
 import lv.gderuki.studytracker.service.StudySessionService;
 import org.springframework.http.HttpStatus;
@@ -41,6 +42,13 @@ public class StudySessionController {
         var response = mapper.mapStudySessionEntityToDto(session);
 
         return ResponseEntity.ok(response);
+    }
+
+    @GetMapping("/sessions/{sessionId}/stage")
+    public ResponseEntity<StudySessionStageResponseDto> getCurrentStage(@PathVariable Long sessionId) {
+        return studySessionService.findCurrentStage(sessionId)
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.noContent().build());
     }
 
 }

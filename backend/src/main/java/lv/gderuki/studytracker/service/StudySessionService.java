@@ -1,6 +1,7 @@
 package lv.gderuki.studytracker.service;
 
 import lombok.RequiredArgsConstructor;
+import lv.gderuki.studytracker.dto.StudySessionStageResponseDto;
 import lv.gderuki.studytracker.entity.SessionStatus;
 import lv.gderuki.studytracker.entity.StudySession;
 import lv.gderuki.studytracker.entity.StudySessionStage;
@@ -57,6 +58,19 @@ public class StudySessionService {
 
     public Optional<StudySession> findActiveSession() {
         return studySessionRepository.findStudySessionByStatus(SessionStatus.STARTED);
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<StudySessionStageResponseDto> findCurrentStage(Long sessionId) {
+        var session = studySessionRepository.findById(sessionId)
+                .orElseThrow(() -> new SessionNotFoundException("Session not found!"));
+        if (session.getStatus() != SessionStatus.STARTED) {
+            return Optional.empty();
+        }
+        var now = Instant.now();
+        return studySessionStageRepository.findFirstByOwnerSessionIdOrderByIdDesc(sessionId)
+                .map(stage -> new StudySessionStageResponseDto(stage.getId(), stage.getType(),
+                        stage.getStatus(), stage.getDurationInMinutes(), stage.remainingTime(now).toMillis(), now));
     }
 
     public StudySession completeSession(Long sessionId) {

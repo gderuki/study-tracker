@@ -74,6 +74,47 @@ public class StudySessionIntegrationTest {
     }
 
     @Test
+    void shouldReturnCurrentStageAndRestorePausedRemainingTime() {
+        var topic = studyTopicRepository.findAll().getFirst();
+        var session = studySessionService.startSession(topic.getId());
+
+        restTestClient.get().uri("/api/sessions/{id}/stage", session.getId())
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.type").isEqualTo("THEORY")
+                .jsonPath("$.status").isEqualTo("ONGOING")
+                .jsonPath("$.durationInMinutes").isEqualTo(30)
+                .jsonPath("$.remainingMillis").value(value -> {
+                    var remaining = ((Number) value).longValue();
+                    assertTrue(remaining > 0 && remaining <= 1800000);
+                })
+                .jsonPath("$.calculatedAt").isNotEmpty();
+
+        var stage = studySessionStageRepository.findAll().getFirst();
+        stage.pause(stage.getStartedAt());
+        studySessionStageRepository.save(stage);
+
+        restTestClient.get().uri("/api/sessions/{id}/stage", session.getId())
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.status").isEqualTo("PAUSED")
+                .jsonPath("$.remainingMillis").isEqualTo(1800000);
+
+        studySessionService.completeSession(session.getId());
+        restTestClient.get().uri("/api/sessions/{id}/stage", session.getId())
+                .exchange().expectStatus().isNoContent().expectBody().isEmpty();
+    }
+
+    @Test
+    void shouldReturnNoStageForLegacySessionAndNotFoundForMissingSession() {
+        var topic = studyTopicRepository.findAll().getFirst();
+        var session = studySessionRepository.save(
+                new StudySession(null, Instant.now(), null, topic, SessionStatus.STARTED));
+        restTestClient.get().uri("/api/sessions/{id}/stage", session.getId())
+                .exchange().expectStatus().isNoContent().expectBody().isEmpty();
+        restTestClient.get().uri("/api/sessions/-1/stage")
+                .exchange().expectStatus().isNotFound();
+    }
+
+    @Test
     void shouldRollBackSessionWhenStageCannotBeSaved() {
         var topic = studyTopicRepository.findAll().stream()
                 .findFirst()

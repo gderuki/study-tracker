@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import './App.css'
+import StageTimer from './StageTimer'
 
 type StudyTopic = {
   id: number
@@ -169,17 +170,20 @@ function App() {
         <section className="session-panel notice" aria-labelledby="session-heading" aria-busy={sessionState.status === 'loading' || completingSession}>
           <div className="session-heading">
             <h2 id="session-heading">Текущее занятие</h2>
-            <button onClick={reloadSession} disabled={sessionState.status === 'loading' || startingTopicId !== null || completingSession}>Обновить занятие</button>
           </div>
           <div aria-live="polite">
             {sessionState.status === 'loading' && <p role="status">Проверяем активное занятие…</p>}
-            {sessionState.status === 'error' && <p role="alert">Не удалось загрузить занятие. Нажми «Обновить занятие», чтобы повторить проверку.</p>}
+            {sessionState.status === 'error' && <div role="alert">
+              <p>Не удалось загрузить занятие.</p>
+              <button onClick={reloadSession} disabled={startingTopicId !== null || completingSession}>Повторить</button>
+            </div>}
             {sessionState.status === 'success' && !activeSession && <p>Нет активного занятия. Выбери тему ниже, чтобы начать.</p>}
             {activeSession && <>
               <p className="session-topic">{activeSession.studyTopic.title}</p>
               <p><span className="badge">В процессе · {activeSession.status}</span></p>
               <p className="session-time">Начало: <time dateTime={activeSession.startTime}>{new Date(activeSession.startTime).toLocaleString('ru-RU')}</time></p>
               <p>Заверши текущее занятие, чтобы начать новое.</p>
+              <StageTimer key={`${activeSession.id}-${sessionAttempt}`} sessionId={activeSession.id} />
               <button className="complete-button" onClick={() => void completeSession()} disabled={completingSession || startingTopicId !== null}>
                 {completingSession ? 'Завершаем…' : 'Завершить занятие'}
               </button>

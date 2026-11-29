@@ -42,3 +42,26 @@ footer { padding: 24px 0; border-top: 1px solid #dce3ed; color: #53647b; font-si
   .topic { padding: 22px; }
   .session-heading { align-items: flex-start; flex-direction: column; }
 }
+.stage-timer {
+  margin: 1.25rem 0;
+  padding: 1.25rem;
+  border: 1px solid currentColor;
+  border-radius: 12px;
+}
+
+.stage-label {
+  font-weight: 600;
+}
+
+.timer-value {
+  font-size: clamp(2.5rem, 8vw, 4rem);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  margin: 0.75rem 0;
+}
+
+.stage-timer progress {
+  width: 100%;
+  height: 0.75rem;
+  accent-color: currentColor;
+}
