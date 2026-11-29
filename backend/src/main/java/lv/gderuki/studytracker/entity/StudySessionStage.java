@@ -1,24 +1,62 @@
 package lv.gderuki.studytracker.entity;
 
+import jakarta.persistence.*;
+import lombok.AccessLevel;
 import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lv.gderuki.studytracker.converter.DurationMillisConverter;
 import lv.gderuki.studytracker.exception.InvalidStageStateException;
 
 import java.time.Duration;
 import java.time.Instant;
 
+@Entity
+@Table(name = "study_session_stage")
 @Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class StudySessionStage {
 
-    private final Instant startedAt;
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private StudySessionStageType type;
+    @Column(nullable = false)
+    private int durationInMinutes;
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "session_id", nullable = false)
+    private StudySession ownerSession;
+    @Column(nullable = false)
+    private Instant startedAt;
     private Instant pausedAt;
+    @Convert(converter = DurationMillisConverter.class)
+    @Column(name = "accumulated_pause_millis", nullable = false)
     private Duration accumulatedPause = Duration.ZERO;
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
     private StudySessionStageStatus status = StudySessionStageStatus.ONGOING;
 
-    public StudySessionStage(Instant startedAt) {
+
+    public StudySessionStage(
+            StudySession ownerSession,
+            StudySessionStageType type,
+            int durationInMinutes,
+            Instant startedAt
+    ) {
+        if (ownerSession == null || type == null) {
+            throw new IllegalArgumentException("Session and stage type must not be null");
+        }
+        if (durationInMinutes <= 0) {
+            throw new IllegalArgumentException("Stage duration must be positive");
+        }
         if (startedAt == null) {
             throw new IllegalArgumentException("Start time must not be null");
         }
         this.startedAt = startedAt;
+        this.durationInMinutes = durationInMinutes;
+        this.type = type;
+        this.ownerSession = ownerSession;
     }
 
     public void pause(Instant now) {

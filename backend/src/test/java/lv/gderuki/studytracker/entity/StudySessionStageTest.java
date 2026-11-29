@@ -14,7 +14,7 @@ class StudySessionStageTest {
 
     @Test
     void shouldAccumulateTwoPauses() {
-        var stage = new StudySessionStage(START);
+        var stage = newStage();
         stage.pause(START.plusSeconds(600));
         assertEquals(StudySessionStageStatus.PAUSED, stage.getStatus());
         assertEquals(START.plusSeconds(600), stage.getPausedAt());
@@ -30,7 +30,7 @@ class StudySessionStageTest {
 
     @Test
     void shouldRejectRepeatedPauseWithoutChangingState() {
-        var stage = new StudySessionStage(START);
+        var stage = newStage();
         var pausedAt = START.plusSeconds(600);
         stage.pause(pausedAt);
         assertThrows(InvalidStageStateException.class, () -> stage.pause(pausedAt.plusSeconds(60)));
@@ -39,14 +39,14 @@ class StudySessionStageTest {
 
     @Test
     void shouldRejectResumeWhileOngoing() {
-        var stage = new StudySessionStage(START);
+        var stage = newStage();
         assertThrows(InvalidStageStateException.class, () -> stage.resume(START));
         assertOngoing(stage);
     }
 
     @Test
     void shouldRejectInvalidPauseTimeWithoutChangingState() {
-        var stage = new StudySessionStage(START);
+        var stage = newStage();
         assertThrows(IllegalArgumentException.class, () -> stage.pause(null));
         assertOngoing(stage);
         assertThrows(IllegalArgumentException.class, () -> stage.pause(START.minusNanos(1)));
@@ -55,7 +55,7 @@ class StudySessionStageTest {
 
     @Test
     void shouldRejectInvalidResumeTimeWithoutChangingState() {
-        var stage = new StudySessionStage(START);
+        var stage = newStage();
         var pausedAt = START.plusSeconds(600);
         stage.pause(pausedAt);
         assertThrows(IllegalArgumentException.class, () -> stage.resume(null));
@@ -66,7 +66,7 @@ class StudySessionStageTest {
 
     @Test
     void shouldAllowZeroLengthPause() {
-        var stage = new StudySessionStage(START);
+        var stage = newStage();
         stage.pause(START);
         stage.resume(START);
         assertOngoing(stage);
@@ -74,7 +74,42 @@ class StudySessionStageTest {
 
     @Test
     void shouldRejectNullStartTime() {
-        assertThrows(IllegalArgumentException.class, () -> new StudySessionStage(null));
+        assertThrows(IllegalArgumentException.class, () -> new StudySessionStage(session(), StudySessionStageType.THEORY, 30, null));
+    }
+
+    @Test
+    void shouldCreateOngoingStageWithRequiredFields() {
+        var session = session();
+        var stage = new StudySessionStage(session, StudySessionStageType.THEORY, 30, START);
+        assertSame(session, stage.getOwnerSession());
+        assertEquals(StudySessionStageType.THEORY, stage.getType());
+        assertEquals(30, stage.getDurationInMinutes());
+        assertOngoing(stage);
+    }
+
+    @Test
+    void shouldRejectMissingSessionOrType() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new StudySessionStage(null, StudySessionStageType.THEORY, 30, START));
+        assertThrows(IllegalArgumentException.class,
+                () -> new StudySessionStage(session(), null, 30, START));
+    }
+
+    @Test
+    void shouldRejectNonPositiveDuration() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new StudySessionStage(session(), StudySessionStageType.THEORY, 0, START));
+        assertThrows(IllegalArgumentException.class,
+                () -> new StudySessionStage(session(), StudySessionStageType.THEORY, -1, START));
+    }
+
+    private StudySessionStage newStage() {
+        return new StudySessionStage(session(), StudySessionStageType.THEORY, 30, START);
+    }
+
+    private StudySession session() {
+        var topic = new StudyTopic(null, "Testing", "Java", "Stage tests", false);
+        return new StudySession(null, START, null, topic, SessionStatus.STARTED);
     }
 
     private void assertPaused(StudySessionStage stage, Instant pausedAt) {

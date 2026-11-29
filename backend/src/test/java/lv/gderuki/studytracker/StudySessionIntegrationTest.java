@@ -2,7 +2,12 @@ package lv.gderuki.studytracker;
 
 import com.jayway.jsonpath.JsonPath;
 import lv.gderuki.studytracker.entity.SessionStatus;
+import lv.gderuki.studytracker.entity.StudySession;
+import lv.gderuki.studytracker.entity.StudySessionStage;
+import lv.gderuki.studytracker.entity.StudySessionStageStatus;
+import lv.gderuki.studytracker.entity.StudySessionStageType;
 import lv.gderuki.studytracker.repository.StudySessionRepository;
+import lv.gderuki.studytracker.repository.StudySessionStageRepository;
 import lv.gderuki.studytracker.repository.StudyTopicRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -18,6 +23,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -45,13 +52,53 @@ public class StudySessionIntegrationTest {
     @Autowired
     private StudySessionRepository studySessionRepository;
 
+    @Autowired
+    private StudySessionStageRepository studySessionStageRepository;
+
     @BeforeEach
     public void setup() {
+        studySessionStageRepository.deleteAll();
         studySessionRepository.deleteAll();
     }
 
     @Test
     void contextLoads() {
+    }
+
+    @Test
+    void shouldSaveAndLoadStageWithAccumulatedPause() {
+        var topic = studyTopicRepository.findAll().stream()
+                .filter(t -> t.getIsNiceToHave().equals(false))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("No topic found!"));
+
+        var startedAt = Instant.parse("2026-11-29T10:00:00Z");
+        var session = studySessionRepository.save(
+                new StudySession(null, startedAt, null, topic, SessionStatus.STARTED));
+        var stage = new StudySessionStage(session, StudySessionStageType.THEORY, 30, startedAt);
+
+        stage.pause(startedAt.plusSeconds(600));
+        stage.resume(startedAt.plusSeconds(1500));
+        stage.pause(startedAt.plusSeconds(1800));
+        stage.resume(startedAt.plusSeconds(2400));
+        var pausedAt = startedAt.plusSeconds(2460);
+        stage.pause(pausedAt);
+
+        var savedStage = studySessionStageRepository.save(stage);
+        assertNotNull(savedStage.getId());
+
+        var loadedStage = studySessionStageRepository.findById(savedStage.getId())
+                .orElseThrow(() -> new AssertionError("Saved stage not found!"));
+
+        assertNotSame(savedStage, loadedStage);
+        assertEquals(1L, studySessionStageRepository.count());
+        assertEquals(session.getId(), loadedStage.getOwnerSession().getId());
+        assertEquals(StudySessionStageType.THEORY, loadedStage.getType());
+        assertEquals(30, loadedStage.getDurationInMinutes());
+        assertEquals(startedAt, loadedStage.getStartedAt());
+        assertEquals(pausedAt, loadedStage.getPausedAt());
+        assertEquals(Duration.ofMinutes(25), loadedStage.getAccumulatedPause());
+        assertEquals(StudySessionStageStatus.PAUSED, loadedStage.getStatus());
     }
 
     @Test
