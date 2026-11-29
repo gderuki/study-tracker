@@ -78,6 +78,107 @@ public class StudySessionIntegrationTest {
     }
 
     @Test
+    void shouldReturnEmptyHistoryWithoutActiveSession() {
+        var topic = studyTopicRepository.findAll().stream()
+                .filter(t -> t.getStageDurationSeconds() == null).findFirst().orElseThrow();
+        studySessionService.startSession(topic.getId());
+
+        restTestClient.get().uri("/api/sessions/history")
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.content").isEmpty()
+                .jsonPath("$.page").isEqualTo(0)
+                .jsonPath("$.hasNext").isEqualTo(false);
+        restTestClient.get().uri("/api/sessions/history?page=-1")
+                .exchange().expectStatus().isBadRequest();
+        restTestClient.get().uri("/api/sessions/history?page=invalid")
+                .exchange().expectStatus().isBadRequest();
+    }
+
+    @Test
+    void shouldReturnHistoryWithActiveTimeWithoutPausesAndWaiting() {
+        var topic = studyTopicRepository.findAll().stream()
+                .filter(t -> t.getStageDurationSeconds() == null).findFirst().orElseThrow();
+        var start = Instant.parse("2026-11-29T10:00:00Z");
+        var session = new StudySession(null, start, null, topic, SessionStatus.STARTED);
+        session.completeSession(start.plusSeconds(10120));
+        session = studySessionRepository.save(session);
+        var theory = new StudySessionStage(session, StudySessionStageType.THEORY, 1800, start);
+        theory.pause(start.plusSeconds(600));
+        theory.resume(start.plusSeconds(1200));
+        theory.complete(start.plusSeconds(1500));
+        var practice = new StudySessionStage(session, StudySessionStageType.PRACTICE, 3600, start.plusSeconds(1500));
+        practice.complete(start.plusSeconds(8700));
+        var interview = new StudySessionStage(session, StudySessionStageType.INTERVIEW, 1800, start.plusSeconds(10000));
+        interview.complete(start.plusSeconds(10120));
+        studySessionStageRepository.saveAll(List.of(interview, practice, theory));
+
+        restTestClient.get().uri("/api/sessions/history")
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.content.length()").isEqualTo(1)
+                .jsonPath("$.content[0].id").isEqualTo(session.getId())
+                .jsonPath("$.content[0].topicTitle").isEqualTo(topic.getTitle())
+                .jsonPath("$.content[0].startTime").isEqualTo(start.toString())
+                .jsonPath("$.content[0].endTime").isEqualTo(start.plusSeconds(10120).toString())
+                .jsonPath("$.content[0].activeMillis").isEqualTo(4620000)
+                .jsonPath("$.content[0].stages[0].type").isEqualTo("THEORY")
+                .jsonPath("$.content[0].stages[0].activeMillis").isEqualTo(900000)
+                .jsonPath("$.content[0].stages[1].type").isEqualTo("PRACTICE")
+                .jsonPath("$.content[0].stages[1].activeMillis").isEqualTo(3600000)
+                .jsonPath("$.content[0].stages[2].type").isEqualTo("INTERVIEW")
+                .jsonPath("$.content[0].stages[2].activeMillis").isEqualTo(120000);
+    }
+
+    @Test
+    void shouldReturnUnknownTimeForLegacyHistory() {
+        var topic = studyTopicRepository.findAll().stream()
+                .filter(t -> t.getStageDurationSeconds() == null).findFirst().orElseThrow();
+        var start = Instant.parse("2026-11-29T10:00:00Z");
+        var legacy = studySessionRepository.save(new StudySession(null, start, start.plusSeconds(3600), topic, SessionStatus.COMPLETED));
+        var incomplete = studySessionRepository.save(new StudySession(null, start, start.plusSeconds(7200), topic, SessionStatus.COMPLETED));
+        var withoutEndTime = studySessionRepository.save(new StudySession(null, start, null, topic, SessionStatus.COMPLETED));
+        studySessionStageRepository.save(new StudySessionStage(incomplete, StudySessionStageType.THEORY, 1800, start));
+
+        restTestClient.get().uri("/api/sessions/history")
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.content[0].id").isEqualTo(incomplete.getId())
+                .jsonPath("$.content[0].activeMillis").isEmpty()
+                .jsonPath("$.content[0].stages[0].activeMillis").isEmpty()
+                .jsonPath("$.content[1].id").isEqualTo(legacy.getId())
+                .jsonPath("$.content[1].activeMillis").isEmpty()
+                .jsonPath("$.content[1].stages").isEmpty()
+                .jsonPath("$.content[2].id").isEqualTo(withoutEndTime.getId())
+                .jsonPath("$.content[2].endTime").isEmpty();
+    }
+
+    @Test
+    void shouldReturnHistoryPagesInStableDescendingOrder() {
+        var topic = studyTopicRepository.findAll().stream()
+                .filter(t -> t.getStageDurationSeconds() == null).findFirst().orElseThrow();
+        var start = Instant.parse("2026-11-29T10:00:00Z");
+        var ids = new java.util.ArrayList<Long>();
+        for (var i = 0; i < 22; i++) {
+            var session = studySessionRepository.save(new StudySession(null, start, start.plusSeconds(3600), topic, SessionStatus.COMPLETED));
+            ids.add(session.getId());
+        }
+
+        restTestClient.get().uri("/api/sessions/history")
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.content.length()").isEqualTo(20)
+                .jsonPath("$.content[0].id").isEqualTo(ids.getLast())
+                .jsonPath("$.content[19].id").isEqualTo(ids.get(2))
+                .jsonPath("$.hasNext").isEqualTo(true);
+        restTestClient.get().uri("/api/sessions/history?page=1")
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.content.length()").isEqualTo(2)
+                .jsonPath("$.content[0].id").isEqualTo(ids.get(1))
+                .jsonPath("$.content[1].id").isEqualTo(ids.getFirst())
+                .jsonPath("$.hasNext").isEqualTo(false);
+        restTestClient.get().uri("/api/sessions/history?page=2")
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.content").isEmpty();
+    }
+
+    @Test
     void shouldUseThreeSecondsForEveryStageOfTimerTestTopic() {
         var topic = studyTopicRepository.findAll().stream()
                 .filter(t -> "Проверка таймера".equals(t.getTitle()))

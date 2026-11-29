@@ -9,6 +9,7 @@ import lv.gderuki.studytracker.exception.InvalidStageStateException;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Optional;
 
 @Entity
 @Table(name = "study_session_stage")
@@ -105,6 +106,18 @@ public class StudySessionStage {
         pausedAt = null;
         completedAt = now;
         status = StudySessionStageStatus.COMPLETED;
+    }
+
+    public Optional<Duration> activeTime() {
+        if (status != StudySessionStageStatus.COMPLETED || completedAt == null) {
+            return Optional.empty();
+        }
+        var elapsed = Duration.between(startedAt, completedAt).minus(accumulatedPause);
+        if (elapsed.isNegative()) {
+            return Optional.empty();
+        }
+        var duration = Duration.ofSeconds(durationInSeconds);
+        return Optional.of(elapsed.compareTo(duration) > 0 ? duration : elapsed);
     }
 
     public Duration remainingTime(Instant now) {

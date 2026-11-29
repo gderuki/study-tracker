@@ -72,3 +72,13 @@ footer { padding: 24px 0; border-top: 1px solid #dce3ed; color: #53647b; font-si
   gap: 12px;
   margin-top: 12px;
 }
+
+.history { margin-top: 48px; scroll-margin-top: 24px; }
+.history-list { list-style: none; padding: 0; display: grid; gap: 16px; }
+.history-session { padding: 24px; background: #fff; border: 1px solid #dce3ed; border-radius: 12px; }
+.history-session h3 { margin: 0 0 12px; }
+.history-session p { margin: 8px 0; }
+.history-duration { font-weight: 650; }
+.history-session summary { cursor: pointer; margin-top: 16px; color: #244b84; }
+.history-stages { list-style: none; padding: 0; margin-top: 12px; }
+.history-stages li { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 8px 0; border-bottom: 1px solid #dce3ed; }

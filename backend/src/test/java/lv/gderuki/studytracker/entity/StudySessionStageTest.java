@@ -209,6 +209,7 @@ class StudySessionStageTest {
 
         assertEquals(StudySessionStageStatus.COMPLETED, stage.getStatus());
         assertEquals(completedAt, stage.getCompletedAt());
+        assertEquals(Duration.ofMinutes(10), stage.activeTime().orElseThrow());
         assertNull(stage.getPausedAt());
         assertEquals(Duration.ofMinutes(20), stage.remainingTime(START.plusSeconds(7200)));
         assertThrows(InvalidStageStateException.class, () -> stage.complete(START.plusSeconds(1200)));
@@ -241,6 +242,7 @@ class StudySessionStageTest {
         assertNull(stage.getPausedAt());
         assertEquals(Duration.ofMinutes(15), stage.getAccumulatedPause());
         assertEquals(Duration.ofMinutes(15), stage.remainingTime(START.plusSeconds(7200)));
+        assertEquals(Duration.ofMinutes(15), stage.activeTime().orElseThrow());
     }
 
     @Test
@@ -251,6 +253,15 @@ class StudySessionStageTest {
 
         assertEquals(StudySessionStageStatus.COMPLETED, stage.getStatus());
         assertEquals(Duration.ZERO, stage.remainingTime(START.plusSeconds(10800)));
+        assertEquals(Duration.ofMinutes(30), stage.activeTime().orElseThrow());
+    }
+
+    @Test
+    void shouldNotReportActiveTimeForUnfinishedStage() {
+        var stage = newStage();
+        assertTrue(stage.activeTime().isEmpty());
+        stage.pause(START.plusSeconds(60));
+        assertTrue(stage.activeTime().isEmpty());
     }
 
     @Test
