@@ -9,7 +9,7 @@ public record StudySessionStageResponseDto(
         Long id,
         StudySessionStageType type,
         StudySessionStageStatus status,
-        int durationInMinutes,
+        int durationInSeconds,
         long remainingMillis,
         Instant calculatedAt
 ) {

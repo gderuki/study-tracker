@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
+import { notifyBackgroundTab } from './tabAttention'
 
 type Stage = {
   id: number
   type: 'THEORY' | 'PRACTICE' | 'INTERVIEW'
   status: 'ONGOING' | 'PAUSED'
-  durationInMinutes: number
+  durationInSeconds: number
   remainingMillis: number
   calculatedAt: string
 }
@@ -17,12 +18,29 @@ type TimerState =
 
 const stageNames = { THEORY: 'Теория', PRACTICE: 'Практика', INTERVIEW: 'Интервью' }
 
+function remainingTime(stage: Stage, receivedAt: number, now: number) {
+  const elapsed = stage.status === 'ONGOING' ? Math.max(0, now - receivedAt) : 0
+  return Math.max(0, stage.remainingMillis - elapsed)
+}
+
 export default function StageTimer({ sessionId, disabled = false }: { sessionId: number; disabled?: boolean }) {
   const [state, setState] = useState<TimerState>({ status: 'loading' })
   const [now, setNow] = useState(() => performance.now())
   const [attempt, setAttempt] = useState(0)
   const [changingStage, setChangingStage] = useState(false)
   const [commandError, setCommandError] = useState<string | null>(null)
+  const [soundEnabled, setSoundEnabled] = useState(() => {
+    try {
+      return localStorage.getItem('stageSoundEnabled') !== 'false'
+    } catch {
+      return true
+    }
+  })
+  const [soundError, setSoundError] = useState<string | null>(null)
+  const chime = useRef<HTMLAudioElement | null>(null)
+  const observedStage = useRef<number | null>(null)
+  const notifiedStages = useRef(new Set<number>())
+  const stopTabAttention = useRef<(() => void) | null>(null)
   const requestNumber = useRef(0)
   const commandController = useRef<AbortController | null>(null)
 
@@ -75,8 +93,38 @@ export default function StageTimer({ sessionId, disabled = false }: { sessionId:
     return () => {
       window.clearInterval(tick)
       commandController.current?.abort()
+      stopTabAttention.current?.()
     }
   }, [])
+
+  useEffect(() => {
+    if (state.status !== 'ready') return
+    const { stage, receivedAt } = state
+    if (stage.status !== 'ONGOING') return
+    if (remainingTime(stage, receivedAt, now) > 0) {
+      observedStage.current = stage.id
+      return
+    }
+    if (observedStage.current !== stage.id || notifiedStages.current.has(stage.id)) return
+    notifiedStages.current.add(stage.id)
+    stopTabAttention.current?.()
+    stopTabAttention.current = notifyBackgroundTab(`${stageNames[stage.type]}: время вышло`)
+    if (!soundEnabled || !chime.current) return
+    chime.current.currentTime = 0
+    void chime.current.play().catch(() => {
+      setSoundError('Браузер не смог воспроизвести уведомление. Проверь разрешение на автоматическое воспроизведение звука для этого сайта.')
+    })
+  }, [state, now, soundEnabled])
+
+  function toggleSound(enabled: boolean) {
+    setSoundEnabled(enabled)
+    setSoundError(null)
+    try {
+      localStorage.setItem('stageSoundEnabled', String(enabled))
+    } catch {
+      return
+    }
+  }
 
   async function changeStage(action: 'pause' | 'resume' | 'next') {
     if (disabled || commandController.current || state.status !== 'ready') return
@@ -128,15 +176,18 @@ export default function StageTimer({ sessionId, disabled = false }: { sessionId:
   </div>
 
   const { stage, receivedAt } = state
-  const elapsed = stage.status === 'ONGOING' ? Math.max(0, now - receivedAt) : 0
-  const remaining = Math.max(0, stage.remainingMillis - elapsed)
+  const remaining = remainingTime(stage, receivedAt, now)
   const seconds = Math.ceil(remaining / 1000)
   const formatted = `${Math.floor(seconds / 60).toString().padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`
-  const duration = stage.durationInMinutes * 60000
+  const duration = stage.durationInSeconds * 1000
+  const durationLabel = stage.durationInSeconds < 60
+    ? `${stage.durationInSeconds} секунд`
+    : `${stage.durationInSeconds / 60} минут`
   const progress = Math.min(duration, Math.max(0, duration - remaining))
 
   return <div className="stage-timer">
-    <p className="stage-label">{stageNames[stage.type]} · {stage.durationInMinutes} минут</p>
+    <audio ref={chime} src="/sounds/chime.wav" preload="auto" />
+    <p className="stage-label">{stageNames[stage.type]} · {durationLabel}</p>
     <div className="timer-value" role="timer" aria-live="off" aria-label="Осталось времени">{formatted}</div>
     <progress max={duration} value={progress} aria-label="Прогресс этапа" />
     <p role="status">{remaining === 0
@@ -153,6 +204,13 @@ export default function StageTimer({ sessionId, disabled = false }: { sessionId:
     </button>}
     </div>
     {stage.type !== 'INTERVIEW' && remaining > 0 && <p>Переход завершит текущий этап досрочно.</p>}
+    <div className="stage-actions">
+      <label>
+        <input type="checkbox" checked={soundEnabled} onChange={event => toggleSound(event.target.checked)} />
+        Звук по окончании этапа
+      </label>
+    </div>
+    {soundError && <p role="alert">{soundError}</p>}
     {commandError && <p role="alert">{commandError}</p>}
   </div>
 }

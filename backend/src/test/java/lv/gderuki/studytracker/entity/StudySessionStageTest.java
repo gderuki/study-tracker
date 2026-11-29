@@ -117,25 +117,25 @@ class StudySessionStageTest {
 
     @Test
     void shouldRejectNullStartTime() {
-        assertThrows(IllegalArgumentException.class, () -> new StudySessionStage(session(), StudySessionStageType.THEORY, 30, null));
+        assertThrows(IllegalArgumentException.class, () -> new StudySessionStage(session(), StudySessionStageType.THEORY, 1800, null));
     }
 
     @Test
     void shouldCreateOngoingStageWithRequiredFields() {
         var session = session();
-        var stage = new StudySessionStage(session, StudySessionStageType.THEORY, 30, START);
+        var stage = new StudySessionStage(session, StudySessionStageType.THEORY, 1800, START);
         assertSame(session, stage.getOwnerSession());
         assertEquals(StudySessionStageType.THEORY, stage.getType());
-        assertEquals(30, stage.getDurationInMinutes());
+        assertEquals(1800, stage.getDurationInSeconds());
         assertOngoing(stage);
     }
 
     @Test
     void shouldRejectMissingSessionOrType() {
         assertThrows(IllegalArgumentException.class,
-                () -> new StudySessionStage(null, StudySessionStageType.THEORY, 30, START));
+                () -> new StudySessionStage(null, StudySessionStageType.THEORY, 1800, START));
         assertThrows(IllegalArgumentException.class,
-                () -> new StudySessionStage(session(), null, 30, START));
+                () -> new StudySessionStage(session(), null, 1800, START));
     }
 
     @Test
@@ -147,7 +147,7 @@ class StudySessionStageTest {
     }
 
     private StudySessionStage newStage() {
-        return new StudySessionStage(session(), StudySessionStageType.THEORY, 30, START);
+        return new StudySessionStage(session(), StudySessionStageType.THEORY, 1800, START);
     }
 
     @Test
@@ -215,6 +215,17 @@ class StudySessionStageTest {
         assertThrows(InvalidStageStateException.class, () -> stage.pause(completedAt));
         assertThrows(InvalidStageStateException.class, () -> stage.resume(completedAt));
         assertEquals(completedAt, stage.getCompletedAt());
+    }
+
+    @Test
+    void shouldExpireTenSecondStageWithoutCompletingIt() {
+        var stage = new StudySessionStage(session(), StudySessionStageType.THEORY, 10, START);
+
+        assertEquals(Duration.ofSeconds(10), stage.remainingTime(START));
+        assertEquals(Duration.ofSeconds(1), stage.remainingTime(START.plusSeconds(9)));
+        assertEquals(Duration.ZERO, stage.remainingTime(START.plusSeconds(10)));
+        assertEquals(StudySessionStageStatus.ONGOING, stage.getStatus());
+        assertNull(stage.getCompletedAt());
     }
 
     @Test

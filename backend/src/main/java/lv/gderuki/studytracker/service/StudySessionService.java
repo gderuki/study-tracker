@@ -7,6 +7,7 @@ import lv.gderuki.studytracker.entity.StudySession;
 import lv.gderuki.studytracker.entity.StudySessionStage;
 import lv.gderuki.studytracker.entity.StudySessionStageType;
 import lv.gderuki.studytracker.entity.StudySessionStageStatus;
+import lv.gderuki.studytracker.entity.StudyTopic;
 import lv.gderuki.studytracker.exception.ActiveSessionAlreadyExistsException;
 import lv.gderuki.studytracker.exception.InvalidSessionStateException;
 import lv.gderuki.studytracker.exception.InvalidStageStateException;
@@ -55,7 +56,8 @@ public class StudySessionService {
         }
 
         studySessionStageRepository.save(
-                new StudySessionStage(newStudySession, StudySessionStageType.THEORY, 30, startedAt));
+                new StudySessionStage(newStudySession, StudySessionStageType.THEORY,
+                        stageDuration(studyTopic, StudySessionStageType.THEORY), startedAt));
 
         return newStudySession;
     }
@@ -102,10 +104,17 @@ public class StudySessionService {
         var now = Instant.now();
         stage.complete(now);
         studySessionStageRepository.flush();
-        var duration = nextType == StudySessionStageType.PRACTICE ? 60 : 30;
+        var duration = stageDuration(stage.getOwnerSession().getTopic(), nextType);
         var nextStage = studySessionStageRepository.save(
                 new StudySessionStage(stage.getOwnerSession(), nextType, duration, now));
         return stageResponse(nextStage, now);
+    }
+
+    private int stageDuration(StudyTopic topic, StudySessionStageType type) {
+        if (topic.getStageDurationSeconds() != null) {
+            return topic.getStageDurationSeconds();
+        }
+        return type == StudySessionStageType.PRACTICE ? 3600 : 1800;
     }
 
     private Optional<StudySessionStage> findCurrentStageEntity(Long sessionId) {
@@ -129,7 +138,7 @@ public class StudySessionService {
 
     private StudySessionStageResponseDto stageResponse(StudySessionStage stage, Instant now) {
         return new StudySessionStageResponseDto(stage.getId(), stage.getType(), stage.getStatus(),
-                stage.getDurationInMinutes(), stage.remainingTime(now).toMillis(), now);
+                stage.getDurationInSeconds(), stage.remainingTime(now).toMillis(), now);
     }
 
     @Transactional

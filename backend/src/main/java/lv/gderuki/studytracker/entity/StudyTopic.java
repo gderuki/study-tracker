@@ -1,6 +1,7 @@
 package lv.gderuki.studytracker.entity;
 
 import jakarta.persistence.Entity;
+import jakarta.persistence.Column;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -8,7 +9,6 @@ import lombok.*;
 
 @Entity
 @Getter
-@AllArgsConstructor
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @ToString(onlyExplicitlyIncluded = true)
 public class StudyTopic {
@@ -21,4 +21,14 @@ public class StudyTopic {
     private String description;
     private String category;
     private Boolean isNiceToHave;
+    @Column(name = "stage_duration_seconds")
+    private Integer stageDurationSeconds;
+
+    public StudyTopic(Long id, String title, String description, String category, Boolean isNiceToHave) {
+        this.id = id;
+        this.title = title;
+        this.description = description;
+        this.category = category;
+        this.isNiceToHave = isNiceToHave;
+    }
 }

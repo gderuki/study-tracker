@@ -23,7 +23,7 @@ public class StudySessionStage {
     @Column(nullable = false)
     private StudySessionStageType type;
     @Column(nullable = false)
-    private int durationInMinutes;
+    private int durationInSeconds;
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "session_id", nullable = false)
     private StudySession ownerSession;
@@ -42,20 +42,20 @@ public class StudySessionStage {
     public StudySessionStage(
             StudySession ownerSession,
             StudySessionStageType type,
-            int durationInMinutes,
+            int durationInSeconds,
             Instant startedAt
     ) {
         if (ownerSession == null || type == null) {
             throw new IllegalArgumentException("Session and stage type must not be null");
         }
-        if (durationInMinutes <= 0) {
+        if (durationInSeconds <= 0) {
             throw new IllegalArgumentException("Stage duration must be positive");
         }
         if (startedAt == null) {
             throw new IllegalArgumentException("Start time must not be null");
         }
         this.startedAt = startedAt;
-        this.durationInMinutes = durationInMinutes;
+        this.durationInSeconds = durationInSeconds;
         this.type = type;
         this.ownerSession = ownerSession;
     }
@@ -120,7 +120,7 @@ public class StudySessionStage {
             default -> throw new InvalidStageStateException("Stage has not started");
         };
         var studyTime = Duration.between(startedAt, calculatedAt).minus(accumulatedPause);
-        var remaining = Duration.ofMinutes(durationInMinutes).minus(studyTime);
+        var remaining = Duration.ofSeconds(durationInSeconds).minus(studyTime);
 
         return remaining.isNegative() ? Duration.ZERO : remaining;
     }
