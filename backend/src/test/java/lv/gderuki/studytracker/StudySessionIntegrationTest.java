@@ -79,6 +79,36 @@ public class StudySessionIntegrationTest {
     }
 
     @Test
+    void shouldPersistChecklistProgressAndRejectInvalidUpdates() {
+        var response = restTestClient.get().uri("/api/checklist").exchange()
+                .expectStatus().isOk().expectBody(String.class).returnResult().getResponseBody();
+        List<Map<String, Object>> items = JsonPath.read(response, "$");
+        assertEquals(177, items.size());
+        var parentIds = items.stream().map(item -> item.get("parentId"))
+                .filter(java.util.Objects::nonNull).map(Object::toString).toList();
+        var leaf = items.stream().filter(item -> !parentIds.contains(item.get("id").toString())).findFirst().orElseThrow();
+        var id = leaf.get("id");
+        try {
+            restTestClient.put().uri("/api/checklist/" + id).contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("completed", true)).exchange().expectStatus().isNoContent();
+            restTestClient.put().uri("/api/checklist/" + id).contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("completed", true)).exchange().expectStatus().isNoContent();
+            restTestClient.get().uri("/api/checklist").exchange().expectStatus().isOk()
+                    .expectBody().jsonPath("$[?(@.id == " + id + ")].completed").value(value ->
+                            assertEquals(List.of(true), value));
+            restTestClient.put().uri("/api/checklist/" + id).contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of()).exchange().expectStatus().isBadRequest();
+            restTestClient.put().uri("/api/checklist/" + parentIds.getFirst()).contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("completed", true)).exchange().expectStatus().isNotFound();
+            restTestClient.put().uri("/api/checklist/999999").contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("completed", true)).exchange().expectStatus().isNotFound();
+        } finally {
+            restTestClient.put().uri("/api/checklist/" + id).contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("completed", false)).exchange().expectStatus().isNoContent();
+        }
+    }
+
+    @Test
     void shouldReturnZeroStatisticsAndExcludeTestTopicsByDefault() {
         var topic = studyTopicRepository.findAll().stream().filter(t -> !t.isTestTopic()).findFirst().orElseThrow();
         studySessionService.startSession(topic.getId());
@@ -87,7 +117,7 @@ public class StudySessionIntegrationTest {
                 .exchange().expectStatus().isOk().expectBody(TopicStatisticsResponseDto[].class)
                 .returnResult().getResponseBody();
         assertNotNull(topics);
-        assertEquals(3, topics.length);
+        assertEquals(studyTopicRepository.findAll().stream().filter(t -> !t.isTestTopic()).count(), topics.length);
         for (var statistics : topics) {
             assertFalse(statistics.testTopic());
             assertEquals(0, statistics.completedSessions());
@@ -99,7 +129,7 @@ public class StudySessionIntegrationTest {
                 .exchange().expectStatus().isOk().expectBody(TopicStatisticsResponseDto[].class)
                 .returnResult().getResponseBody();
         assertNotNull(withTests);
-        assertEquals(4, withTests.length);
+        assertEquals(studyTopicRepository.count(), withTests.length);
         assertEquals(1, java.util.Arrays.stream(withTests).filter(TopicStatisticsResponseDto::testTopic).count());
         restTestClient.get().uri("/api/statistics/topics?includeTestTopics=invalid")
                 .exchange().expectStatus().isBadRequest();

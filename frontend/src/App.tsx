@@ -1,8 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import './App.css'
 import StageTimer from './StageTimer'
 import SessionHistory from './SessionHistory'
 import TopicStatistics from './TopicStatistics'
+import StudyChecklist from './StudyChecklist'
+import TodayPlan from './TodayPlan'
+import useChecklist, { taskText } from './useChecklist'
 
 type StudyTopic = {
   id: number
@@ -30,6 +33,18 @@ type SessionState =
   | { status: 'success'; session: StudySession | null }
   | { status: 'error' }
 
+const screens = [
+  ['today', 'Сегодня'], ['program', 'Программа'], ['progress', 'Прогресс'], ['history', 'История'],
+] as const
+type Screen = typeof screens[number][0]
+function currentScreen(): Screen {
+  const hash = window.location.hash.slice(1)
+  if (['session-heading', 'session', 'focus'].includes(hash)) return 'today'
+  if (['checklist', 'topics'].includes(hash)) return 'program'
+  if (hash === 'statistics') return 'progress'
+  return screens.find(([id]) => id === hash)?.[0] ?? 'today'
+}
+
 async function fetchActiveSession(signal?: AbortSignal): Promise<StudySession | null> {
   const response = await fetch('/api/sessions/active', { signal })
   if (response.status === 204) return null
@@ -38,6 +53,10 @@ async function fetchActiveSession(signal?: AbortSignal): Promise<StudySession | 
 }
 
 function App() {
+  const checklist = useChecklist()
+  const [screen, setScreen] = useState<Screen>(currentScreen)
+  const content = useRef<HTMLElement>(null)
+  const screenHeading = useRef<HTMLHeadingElement>(null)
   const [state, setState] = useState<TopicsState>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
   const [sessionState, setSessionState] = useState<SessionState>({ status: 'loading' })
@@ -47,6 +66,22 @@ function App() {
   const [completingSession, setCompletingSession] = useState(false)
   const [completionError, setCompletionError] = useState<string | null>(null)
   const [completionMessage, setCompletionMessage] = useState<string | null>(null)
+
+  useEffect(() => {
+    function onNavigate() { setScreen(currentScreen()) }
+    window.addEventListener('hashchange', onNavigate)
+    return () => window.removeEventListener('hashchange', onNavigate)
+  }, [])
+
+  useEffect(() => {
+    content.current?.scrollTo(0, 0)
+    screenHeading.current?.focus({ preventScroll: true })
+  }, [screen])
+
+  function navigate(next: Screen) {
+    window.location.assign(`#${next}`)
+    setScreen(next)
+  }
 
   useEffect(() => {
     if (startingTopicId !== null || completingSession) return
@@ -95,6 +130,7 @@ function App() {
   async function startSession(topicId: number) {
     if (startingTopicId !== null || completingSession || sessionState.status !== 'success' || sessionState.session) return
     setStartingTopicId(topicId)
+    navigate('today')
     setStartError(null)
     setCompletionError(null)
     setCompletionMessage(null)
@@ -178,100 +214,61 @@ function App() {
     reloadSession()
   }
 
-  return (
-    <div className="app">
-      <header className="topbar">
-        <a className="brand" href="/">Study Tracker<span>Lead Backend Developer</span></a>
-        <nav className="app-navigation" aria-label="Разделы приложения">
-          <a href="#history">История занятий</a>
-          <a href="#statistics">Статистика</a>
-        </nav>
-        <span className="assessment">Аттестация · 29 января 2027</span>
-      </header>
+  const currentTask = activeSession ? checklist.leaves.find(item => item.topicId === activeSession.studyTopic.id && !item.completed) : undefined
+  const currentTaskText = currentTask ? taskText(currentTask.title) : null
 
-      <main>
-        <div className="page-heading">
-          <div>
-            <p className="eyebrow">Программа подготовки</p>
-            <h1>Учебные темы</h1>
-            <p className="intro">Компетенции из требований к аттестации. Начни с одной темы.</p>
-          </div>
-          <button onClick={reload} disabled={state.status === 'loading' || startingTopicId !== null || completingSession}>
-            {state.status === 'loading' ? 'Загрузка…' : 'Обновить'}
+  return <div className="app">
+    <header className="topbar">
+      <div className="shell-content">
+      <a className="brand" href="#today">Study Tracker<span>Подготовка к интервью</span></a>
+      <nav className="app-navigation" aria-label="Разделы приложения">
+        {screens.map(([id, label]) => <a key={id} href={'#' + id} aria-current={screen === id ? 'page' : undefined}>
+          {label}{id === 'today' && activeSession && <span className="live-dot" aria-label="Занятие идёт" />}
+        </a>)}
+      </nav>
+      <span className="assessment">Аттестация · 29 января 2027</span>
+      </div>
+    </header>
+    <main ref={content} className="workspace" id="workspace">
+      <div className="shell-content">
+      <div className="page-heading"><h1 ref={screenHeading} tabIndex={-1}>{screens.find(([id]) => id === screen)?.[1]}</h1></div>
+
+      <div hidden={screen !== 'today'} className="today-screen">
+        {sessionState.status === 'loading' && <p role="status">Проверяем текущее занятие…</p>}
+        {sessionState.status === 'error' && <div className="notice" role="alert"><p>Не удалось загрузить занятие.</p>
+          <button onClick={reloadSession} disabled={startingTopicId !== null || completingSession}>Повторить</button></div>}
+        {sessionState.status === 'success' && !activeSession && state.status === 'success' && <TodayPlan topics={state.topics}
+          checklist={checklist} onStart={id => void startSession(id)} disabled={cannotStart} onProgram={() => navigate('program')} />}
+        {activeSession && <section className="session-panel notice" aria-labelledby="session-heading" aria-busy={completingSession}>
+          <p className="eyebrow">Текущее занятие</p>
+          <h2 id="session-heading">{activeSession.studyTopic.title}</h2>
+          {currentTask && currentTaskText && <details className="active-task"><summary>Задание: {currentTaskText.title}</summary>
+            <p>{currentTaskText.description || currentTaskText.title}</p>
+            <a href="#program">Отметить изученное в программе ↗</a></details>}
+          {checklist.saveError && <div role="alert"><p>Не удалось подтвердить отметку.</p><button onClick={checklist.reload}>Проверить отметки</button></div>}
+          <StageTimer key={activeSession.id + '-' + sessionAttempt} sessionId={activeSession.id} disabled={completingSession} />
+          <button className="quiet-button" onClick={() => void completeSession()} disabled={completingSession || startingTopicId !== null}>
+            {completingSession ? 'Завершаем…' : 'Завершить занятие'}
           </button>
-        </div>
+        </section>}
+        {startError && <p className="start-error" role="alert">{startError}</p>}
+        {completionError && <p className="start-error" role="alert">{completionError}</p>}
+        {completionMessage && <p className="completion-message" role="status">{completionMessage}</p>}
+      </div>
 
-        <section className="session-panel notice" aria-labelledby="session-heading" aria-busy={sessionState.status === 'loading' || completingSession}>
-          <div className="session-heading">
-            <h2 id="session-heading">Текущее занятие</h2>
-          </div>
-          <div aria-live="polite">
-            {sessionState.status === 'loading' && <p role="status">Проверяем активное занятие…</p>}
-            {sessionState.status === 'error' && <div role="alert">
-              <p>Не удалось загрузить занятие.</p>
-              <button onClick={reloadSession} disabled={startingTopicId !== null || completingSession}>Повторить</button>
-            </div>}
-            {sessionState.status === 'success' && !activeSession && <p>Нет активного занятия. Выбери тему ниже, чтобы начать.</p>}
-            {activeSession && <>
-              <p className="session-topic">{activeSession.studyTopic.title}</p>
-              <p><span className="badge">В процессе · {activeSession.status}</span></p>
-              <p className="session-time">Начало: <time dateTime={activeSession.startTime}>{new Date(activeSession.startTime).toLocaleString('ru-RU')}</time></p>
-              <p>Заверши текущее занятие, чтобы начать новое.</p>
-              <StageTimer key={`${activeSession.id}-${sessionAttempt}`} sessionId={activeSession.id} disabled={completingSession} />
-              <button className="complete-button" onClick={() => void completeSession()} disabled={completingSession || startingTopicId !== null}>
-                {completingSession ? 'Завершаем…' : 'Завершить занятие'}
-              </button>
-            </>}
-          </div>
-          {startError && <p className="start-error" role="alert">{startError}</p>}
-          {completionError && <p className="start-error" role="alert">{completionError}</p>}
-          {completionMessage && <p className="completion-message" role="status">{completionMessage}</p>}
-        </section>
-
-        <div aria-live="polite" aria-atomic="true">
-          {state.status === 'loading' && <p className="notice" role="status">Загружаем учебные темы…</p>}
-          {state.status === 'error' && (
-            <div className="notice error" role="alert">
-              <h2>Не удалось загрузить темы</h2>
-              <p>Проверь, что backend запущен, и попробуй обновить список.</p>
-              <button onClick={reload}>Попробовать снова</button>
-            </div>
-          )}
-          {state.status === 'success' && (
-            <>
-              <p className="summary">Всего тем: {state.topics.length} · Обязательных: {state.topics.filter(topic => !topic.niceToHave).length}</p>
-              {state.topics.length === 0 ? (
-                <p className="notice">Тем пока нет. Добавь учебные темы в каталог.</p>
-              ) : (
-                <ul className="topics">
-                  {state.topics.map(topic => (
-                    <li key={topic.id}>
-                      <article className="topic">
-                        <div className="topic-meta">
-                          <span className="category">{topic.category}</span>
-                          <span className={topic.niceToHave ? 'badge optional' : 'badge'}>
-                            {topic.niceToHave ? 'Nice to have' : 'Обязательная'}
-                          </span>
-                        </div>
-                        <h2>{topic.title}</h2>
-                        <p className="description">{topic.description}</p>
-                        <button className="start-button" disabled={cannotStart} onClick={() => void startSession(topic.id)}>
-                          {startingTopicId === topic.id ? 'Запускаем…' : activeSession?.studyTopic.id === topic.id ? 'Занятие идёт' : 'Начать занятие'}
-                        </button>
-                      </article>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </>
-          )}
-        </div>
-        <TopicStatistics refreshKey={sessionAttempt} />
-        <SessionHistory refreshKey={sessionAttempt} />
-      </main>
-      <footer>Study Tracker · Учимся последовательно</footer>
-    </div>
-  )
+      {(screen === 'program' || (screen === 'today' && !activeSession)) && state.status === 'loading' && <p role="status">Загружаем темы…</p>}
+      {(screen === 'program' || (screen === 'today' && !activeSession)) && state.status === 'error' && <div className="notice" role="alert">
+        <p>Не удалось загрузить темы.</p><button onClick={reload}>Повторить</button></div>}
+      {screen === 'program' && state.status === 'success' && <StudyChecklist topics={state.topics} checklist={checklist}
+        onStart={id => void startSession(id)} cannotStart={cannotStart} />}
+      {screen === 'progress' && <TopicStatistics refreshKey={sessionAttempt} checklist={checklist} topics={state.status === 'success' ? state.topics : []} />}
+      {screen === 'history' && <SessionHistory refreshKey={sessionAttempt} />}
+      </div>
+    </main>
+    <footer><div className="shell-content"><span>Java Core · Streams · Messaging</span>{activeSession
+      ? <a href="#today">Вернуться к занятию ↗</a>
+      : <span>29 января 2027</span>}</div></footer>
+  </div>
 }
 
 export default App

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { formatDuration } from './formatDuration'
 import { loadWeeklyProgress, preparationCalendar } from './progressMetrics'
+import type useChecklist from './useChecklist'
+import type { Topic } from './useChecklist'
 
 type TopicStatistics = {
   topicId: number
@@ -23,7 +25,9 @@ function recordedTime(millis: number, completed: number, incomplete: number) {
   return formatDuration(completed > 0 && completed === incomplete ? null : millis)
 }
 
-export default function TopicStatistics({ refreshKey }: { refreshKey: number }) {
+export default function TopicStatistics({ refreshKey, checklist, topics }: {
+  refreshKey: number; checklist: ReturnType<typeof useChecklist>; topics: Topic[]
+}) {
   const [state, setState] = useState<StatisticsState>({ status: 'loading' })
   const [includeTestTopics, setIncludeTestTopics] = useState(false)
   const [attempt, setAttempt] = useState(0)
@@ -85,19 +89,27 @@ export default function TopicStatistics({ refreshKey }: { refreshKey: number }) 
   }), { completed: 0, incomplete: 0, millis: 0, theory: 0, practice: 0, interview: 0 }) : null
   const covered = state.status === 'ready' ? state.topics.filter(topic => topic.completedSessions > 0).length : 0
 
-  return <section id="statistics" className="history preparation" aria-labelledby="statistics-heading">
-    <div className="session-heading">
-      <div><p className="eyebrow">Каждое занятие — шаг вперёд</p><h2 id="statistics-heading">Твоя подготовка в цифрах</h2></div>
-      <button onClick={reload} disabled={state.status === 'loading'}>Обновить статистику</button>
+  return <section className="history preparation" aria-label="Прогресс подготовки">
+    <div className="knowledge-progress">
+      <h2>Изученные навыки</h2>
+      {checklist.loading ? <p role="status">Загружаем отметки…</p> : checklist.error || topics.length === 0
+        ? <p>Прогресс знаний пока недоступен. Его можно проверить в программе.</p>
+        : [true, false].map(focus => {
+          const ids = new Set(topics.filter(topic => (topic.category === 'Interview Focus') === focus).map(topic => topic.id))
+          const entries = checklist.leaves.filter(item => ids.has(item.topicId))
+          const done = entries.filter(item => item.completed).length
+          return <div key={String(focus)} className="knowledge-row"><span>{focus ? 'Мои приоритеты' : 'Полный чеклист'}</span>
+            <progress value={done} max={Math.max(1, entries.length)} aria-label={focus ? 'Мои приоритеты' : 'Полный чеклист'} />
+            <strong>{done} / {entries.length}</strong></div>
+        })}
     </div>
-    <p className="summary">Даже короткое занятие пополняет твой результат. Здесь виден весь пройденный путь.</p>
-    <label className="statistics-filter">
+    <details className="statistics-settings"><summary>Настройки статистики</summary><label className="statistics-filter">
       <input type="checkbox" checked={includeTestTopics} onChange={event => {
         setState({ status: 'loading' })
         setIncludeTestTopics(event.target.checked)
       }} />
       Учитывать тестовые темы
-    </label>
+    </label></details>
     {state.status === 'loading' && <p role="status">Загружаем статистику…</p>}
     {state.status === 'error' && <div role="alert">
       <p>Не удалось загрузить статистику.</p>
@@ -108,7 +120,7 @@ export default function TopicStatistics({ refreshKey }: { refreshKey: number }) 
         <div><p className="progress-kicker">Твой накопленный результат</p>
           <p className="progress-time">{recordedTime(totals.millis, totals.completed, totals.incomplete)}</p>
           <p>Активной подготовки · {totals.completed} завершённых занятий</p>
-          <a href="#session-heading" className="progress-link">Продолжить подготовку <span aria-hidden="true">↗</span></a>
+          <a href="#today" className="progress-link">Продолжить подготовку <span aria-hidden="true">↗</span></a>
         </div>
         <div className="exam-countdown"><span>{calendar.examReached ? 'Дата аттестации' : 'Дней до аттестации'}</span>
           <strong>{calendar.examReached ? '29.01' : calendar.daysLeft}</strong><span>29 января 2027</span></div>
@@ -135,7 +147,7 @@ export default function TopicStatistics({ refreshKey }: { refreshKey: number }) 
       </div>
       <p className="statistics-footnote">Учтены только завершённые занятия, без пауз и ожидания между этапами. {totals.incomplete > 0 ? `Без точного времени: ${totals.incomplete} — их время не включено в итог.` : 'Время всех завершённых занятий известно.'}</p>
       {totals.completed === 0 && <p>Завершённых занятий пока нет. Статистика появится после первого занятия.</p>}
-      {state.topics.length > 0 && <div className="statistics-table" role="region" aria-label="Таблица статистики" tabIndex={0}>
+      {state.topics.length > 0 && <details className="statistics-detail"><summary>Время по темам</summary><div className="statistics-table" role="region" aria-label="Таблица статистики" tabIndex={0}>
         <table>
           <caption>Твои темы <span>Активное время по этапам · сначала самые изучаемые</span></caption>
           <thead><tr>
@@ -149,7 +161,7 @@ export default function TopicStatistics({ refreshKey }: { refreshKey: number }) 
               <td key={index}>{recordedTime(millis, topic.completedSessions, topic.incompleteSessions)}</td>)}
           </tr>)}</tbody>
         </table>
-      </div>}
+      </div></details>}
     </>}
   </section>
 }
